@@ -249,11 +249,16 @@ Production notes:
 
 The native customer app lives in `android/` (see `android/README.md` for details, including how to point it at a backend from an emulator or a physical device).
 
-The APK is built in GitHub Actions (`.github/workflows/android.yml`) — there is no local Android SDK requirement. On every push that touches `android/` (or on manual **Run workflow**):
+The APK is built in GitHub Actions (`.github/workflows/android.yml`) — there is no local Android SDK requirement. On every push to `main` (or on manual **Run workflow**) the build is uploaded as the **`sanchay-android-debug`** artifact under the repository's **Actions** tab.
 
-1. Open the repository's **Actions** tab and select the latest **Android APK** run.
-2. Download the **`sanchay-android-debug`** artifact — it contains `app-debug.apk`.
-3. Install with `adb install app-debug.apk` or copy it to a device.
+Version tags publish a **GitHub Release** with the APK attached. The current release is [v0.1.0](https://github.com/rpkmanovignesh/sanchay/releases/tag/v0.1.0); to cut a new one:
+
+```bash
+git tag -a v0.2.0 -m "Sanchay v0.2.0"
+git push origin v0.2.0
+```
+
+Install the downloaded `app-debug.apk` with `adb install app-debug.apk` or copy it to a device.
 
 The debug build's API base URL is `http://10.0.2.2:8080/` (host machine as seen from the Android emulator, cleartext HTTP allowed for debug). For a physical device change `API_BASE_URL` in `android/app/build.gradle.kts`, or run `adb reverse tcp:8080 tcp:8080` and use `http://127.0.0.1:8080/`.
 
