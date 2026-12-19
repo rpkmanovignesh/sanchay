@@ -3,15 +3,15 @@ name: Android APK
 on:
   push:
     branches: [main]
-    paths:
-      - "android/**"
-      - ".github/workflows/android.yml"
+    tags: ["v*"]
   workflow_dispatch:
 
 jobs:
   apk:
     name: Build debug APK
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     defaults:
       run:
         working-directory: android
@@ -50,3 +50,11 @@ jobs:
           path: android/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 30
+
+      - name: Publish GitHub Release on version tags
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          name: Sanchay ${{ github.ref_name }}
+          files: android/app/build/outputs/apk/debug/app-debug.apk
+          generate_release_notes: true
