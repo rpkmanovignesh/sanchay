@@ -496,7 +496,7 @@ async fn customers_page(
         .iter()
         .map(|c| (c.name.clone(), c.customer_id))
         .collect();
-    options_pairs.sort_by(|a, b| a.0.to_lowercase().cmp(&b.0.to_lowercase()));
+    options_pairs.sort_by_key(|a| a.0.to_lowercase());
     let options: Vec<OptionItem> = options_pairs
         .into_iter()
         .map(|(name, id)| OptionItem { id, label: name })

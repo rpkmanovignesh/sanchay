@@ -1201,7 +1201,7 @@ fn detect_anomalies(facts: &[PurchaseFact], now: i64) -> Vec<Anomaly> {
     }
 
     // 1. High-value order outliers relative to the customer's own median order.
-    for (_, orders) in by_customer.iter_mut() {
+    for orders in by_customer.values_mut() {
         if orders.len() < 3 {
             continue;
         }
@@ -1499,7 +1499,7 @@ pub async fn build_report(
             avg_churn_probability: round3(avg_churn),
         });
     }
-    segments.sort_by(|a, b| b.customers.cmp(&a.customers));
+    segments.sort_by_key(|a| std::cmp::Reverse(a.customers));
 
     let active_30d = customers
         .iter()
