@@ -24,7 +24,7 @@ Requirements: Rust stable (edition 2021). Nothing else — SQLite is embedded.
 
 ```bash
 ./scripts/setup.sh     # copies .env.example to .env if missing, prints next steps
-cargo run              # http://localhost:8080
+cargo run              # http://localhost:8080 (public landing page with portals)
 ```
 
 On first run the empty SQLite file is created, migrations run, and demo data is seeded automatically (`SEED_ON_EMPTY=true`).
@@ -72,6 +72,7 @@ src/
     customer.rs  customer mobile web app
     api.rs       existing customer JSON API + /api/v1/purchases
     api_service.rs  manufacturer & retailer JSON API + PQC envelope middleware
+    static_assets.rs  embeds CSS, fonts and icons in the binary
   rewards.rs     reward calculation, budget + cap guardrails, purchase logging, redeem
   retailers.rs   invitations, terms, attributed sales, commissions, bonuses, payouts
   ledger.rs      append-only credit ledger, balance, platform fee recording
@@ -85,7 +86,7 @@ src/
   money.rs       paise <-> rupee parsing/formatting (Indian grouping)
   timeutil.rs    unix-second date helpers
 migrations/      SQLite schema (0001_init, 0002_retailers, 0003_security)
-templates/       Askama templates — brand desk, retailer desk, mobile web
+templates/       Askama templates — landing page, brand desk, retailer desk, mobile web
 static/          app.css, self-hosted fonts, SVG mark/favicon
 docs/API.md      manufacturer, retailer, customer and PQC API reference
 SECURITY.md      security controls, PQC protocol and production checklist
