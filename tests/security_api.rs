@@ -611,3 +611,58 @@ async fn login_lockout_and_registration_validation() {
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
     assert_eq!(body["error"], "validation");
 }
+
+#[tokio::test]
+async fn public_landing_page_and_embedded_static_assets() {
+    let app = TestApp::new().await;
+
+    let (status, headers, body) = app.send_raw(Method::GET, "/", &[], None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(headers["content-type"], "text/html; charset=utf-8");
+    let html = String::from_utf8_lossy(&body);
+    assert!(html.contains("Manufacturer-facing programme"));
+    assert!(html.contains("Brand desk"));
+    assert!(html.contains("Retailer desk"));
+    assert!(html.contains("href=\"/brand/login\""));
+    assert!(html.contains("href=\"/brand/register\""));
+    assert!(html.contains("href=\"/retailer/login\""));
+    assert!(html.contains("href=\"/retailer/register\""));
+    assert!(html.contains("href=\"/login\""));
+    assert!(html.contains("/api/v1/security/pqc"));
+
+    let (status, headers, css) = app
+        .send_raw(Method::GET, "/static/app.css", &[], None)
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(headers["content-type"], "text/css; charset=utf-8");
+    assert_eq!(headers["cache-control"], "public, max-age=3600");
+    let css = String::from_utf8_lossy(&css);
+    assert!(css.contains("@font-face"));
+    assert!(css.contains(".site-hero"));
+    assert!(css.contains(".portal-grid"));
+
+    let (status, headers, font) = app
+        .send_raw(
+            Method::GET,
+            "/static/fonts/InstrumentSans-normal-latin.woff2",
+            &[],
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(headers["content-type"], "font/woff2");
+    assert!(font.len() > 10_000);
+
+    let (status, _, _) = app
+        .send_raw(Method::GET, "/static/missing.css", &[], None)
+        .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    let (status, headers, _) = app.send_raw(Method::GET, "/manufacturers", &[], None).await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    assert_eq!(headers["location"], "/#manufacturers");
+
+    let (status, headers, _) = app.send_raw(Method::GET, "/retailers", &[], None).await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    assert_eq!(headers["location"], "/#retailers");
+}

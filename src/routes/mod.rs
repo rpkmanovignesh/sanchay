@@ -4,10 +4,12 @@ pub mod brand;
 pub mod brand_retailers;
 pub mod customer;
 pub mod retailer;
+mod static_assets;
 
 use std::net::SocketAddr;
 use std::time::Duration;
 
+use askama::Template;
 use axum::extract::{ConnectInfo, DefaultBodyLimit, FromRequestParts, Request, State};
 use axum::http::header::{self, AUTHORIZATION};
 use axum::http::request::Parts;
@@ -17,7 +19,6 @@ use axum::response::{Html, IntoResponse, Redirect, Response};
 use axum::routing::get;
 use axum::{Json, Router};
 use serde_json::json;
-use tower_http::services::ServeDir;
 use tower_http::timeout::TimeoutLayer;
 
 use crate::auth;
@@ -478,6 +479,18 @@ async fn health() -> &'static str {
     "ok"
 }
 
+async fn manufacturers_entry() -> Redirect {
+    Redirect::to("/#manufacturers")
+}
+
+async fn retailers_entry() -> Redirect {
+    Redirect::to("/#retailers")
+}
+
+#[derive(Template)]
+#[template(path = "landing.html")]
+struct LandingPage;
+
 async fn root(State(state): State<AppState>, headers: HeaderMap) -> Response {
     if let Some(token) = request_token(&headers) {
         if let Some((kind, _)) = auth::resolve_session(&state.pool, &token).await {
@@ -489,7 +502,7 @@ async fn root(State(state): State<AppState>, headers: HeaderMap) -> Response {
             return Redirect::to(target).into_response();
         }
     }
-    Redirect::to("/login").into_response()
+    cookies::render(&headers, LandingPage)
 }
 
 async fn not_found() -> Response {
@@ -517,7 +530,9 @@ pub fn app(state: AppState) -> Router {
         .merge(api_service::router(&state))
         .route("/healthz", get(health))
         .route("/", get(root))
-        .nest_service("/static", ServeDir::new("static"))
+        .route("/manufacturers", get(manufacturers_entry))
+        .route("/retailers", get(retailers_entry))
+        .route("/static/{*path}", get(static_assets::asset))
         .layer(axum::middleware::from_fn(origin_guard))
         .layer(axum::middleware::from_fn_with_state(rate_state, rate_limit))
         .layer(axum::middleware::from_fn_with_state(
