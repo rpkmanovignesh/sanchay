@@ -18,6 +18,7 @@ use crate::money::{
     format_paise, format_percent, format_signed, input_value, parse_percent_bps, parse_rupees,
     percent_input,
 };
+use crate::retailers;
 use crate::rewards::{self, IssueOutcome};
 use crate::timeutil::{fmt_date, fmt_datetime, fmt_month_label, month_key, now_ts, DAY};
 use crate::winback;
@@ -32,6 +33,7 @@ pub fn router() -> Router<AppState> {
         .route("/brand/products", get(products_page).post(add_product))
         .route("/brand/products/{id}/toggle", post(toggle_product))
         .route("/brand/settings", get(settings_page).post(save_settings))
+        .route("/brand/api-key/rotate", post(rotate_api_key))
         .route(
             "/brand/purchases",
             get(purchases_page).post(log_purchase_submit),
@@ -107,8 +109,23 @@ async fn login_submit(
     Form(form): Form<LoginForm>,
 ) -> Result<Response, AppError> {
     let email = form.email.trim().to_lowercase();
+    let guard_key = format!(
+        "login:brand:{}",
+        email.chars().take(254).collect::<String>()
+    );
+    if state.limiter.hit(&guard_key, 5, 900).is_err() {
+        return Ok(brand_auth(
+            true,
+            &headers,
+            Some("Too many sign-in attempts. Please wait a few minutes and try again.".to_string()),
+            String::new(),
+            email,
+        ));
+    }
     let brand: Option<Brand> = sqlx::query_as(
-        "SELECT id, name, slug, email, password_hash, api_key, winback_paise, credit_expiry_days, created_at
+        "SELECT id, name, slug, email, password_hash, api_key, winback_paise, credit_expiry_days,
+                retailer_commission_kind, retailer_commission_value, retailer_bonus_threshold_paise,
+                retailer_bonus_paise, created_at
          FROM brands WHERE email = ?",
     )
     .bind(&email)
@@ -117,6 +134,7 @@ async fn login_submit(
 
     if let Some(brand) = brand {
         if auth::verify_password(&form.password, &brand.password_hash) {
+            state.limiter.clear(&guard_key);
             let token =
                 auth::create_session(&state.pool, "brand", brand.id, state.cfg.session_days)
                     .await?;
@@ -131,6 +149,8 @@ async fn login_submit(
             );
             return Ok(res);
         }
+    } else {
+        auth::verify_dummy_password(&form.password);
     }
 
     Ok(brand_auth(
@@ -160,8 +180,8 @@ async fn register_submit(
     if !auth::valid_email(&email) {
         problems.push("Enter a valid email address.".to_string());
     }
-    if form.password.len() < 8 {
-        problems.push("Password must be at least 8 characters.".to_string());
+    if let Some(problem) = auth::password_problem(&form.password) {
+        problems.push(problem.to_string());
     }
     if auth::valid_email(&email) {
         let taken: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM brands WHERE email = ?")
@@ -183,7 +203,9 @@ async fn register_submit(
     }
 
     let password_hash = auth::hash_password(&form.password)?;
-    let api_key = auth::random_token("sk_live_", 36);
+    let api_key_plain = auth::random_token("sk_brand_", 48);
+    let api_key_hash = auth::hash_api_key(&api_key_plain);
+    let api_key_prefix = auth::key_display_prefix(&api_key_plain);
 
     let base_slug = auth::slugify(&name);
     let mut slug = base_slug.clone();
@@ -210,9 +232,19 @@ async fn register_submit(
     .bind(&slug)
     .bind(&email)
     .bind(&password_hash)
-    .bind(&api_key)
+    .bind(format!("hashed:{api_key_hash}"))
     .bind(now)
     .fetch_one(&mut *tx)
+    .await?;
+    sqlx::query(
+        "INSERT INTO api_keys (principal_kind, principal_id, label, key_prefix, key_hash, created_at)
+         VALUES ('brand', ?, 'default', ?, ?, ?)",
+    )
+    .bind(brand_id)
+    .bind(&api_key_prefix)
+    .bind(&api_key_hash)
+    .bind(now)
+    .execute(&mut *tx)
     .await?;
     sqlx::query("INSERT INTO reward_rules (brand_id, kind, value, updated_at) VALUES (?, 'percent', 500, ?)")
         .bind(brand_id)
@@ -226,7 +258,9 @@ async fn register_submit(
     let mut res = flash_redirect(
         &state,
         "/brand/settings",
-        "Welcome to Sanchay! Set your reward rule and monthly budget to start issuing credits.",
+        &format!(
+            "Welcome to Sanchay! Your API key (shown once — copy it now): {api_key_plain}. Set your reward rule and monthly budget to start issuing credits."
+        ),
     );
     cookies::append_set_cookie(
         &mut res,
@@ -270,6 +304,10 @@ struct OverviewPage {
     fees_total: String,
     rewards_month_count: i64,
     rewards_month_sum: String,
+    retailer_sales_month_count: i64,
+    retailer_sales_month_sum: String,
+    retailer_owed: String,
+    retailer_active_count: i64,
     rule_line: String,
     due_flags: i64,
     customer_count: i64,
@@ -290,6 +328,8 @@ struct PurchaseRow {
     has_reward: bool,
     fee: String,
     has_fee: bool,
+    retailer: String,
+    via_retailer: bool,
 }
 
 struct NotificationRow {
@@ -302,14 +342,25 @@ async fn recent_purchases(
     brand_id: i64,
     limit: i64,
 ) -> Result<Vec<PurchaseRow>, sqlx::Error> {
-    type PurchaseJoinRow = (i64, String, String, i64, i64, Option<i64>, Option<i64>);
+    type PurchaseJoinRow = (
+        i64,
+        String,
+        String,
+        i64,
+        i64,
+        Option<i64>,
+        Option<i64>,
+        Option<String>,
+    );
     let rows: Vec<PurchaseJoinRow> = sqlx::query_as(
-        "SELECT p.purchased_at, c.name, pr.name, p.amount_paise, p.credits_applied_paise, l.amount_paise, f.fee_paise
+        "SELECT p.purchased_at, c.name, pr.name, p.amount_paise, p.credits_applied_paise,
+                l.amount_paise, f.fee_paise, r.name
          FROM purchases p
          JOIN customers c ON c.id = p.customer_id
          JOIN products pr ON pr.id = p.product_id
          LEFT JOIN ledger l ON l.purchase_id = p.id AND l.kind = 'earned'
          LEFT JOIN platform_fees f ON f.ledger_id = l.id
+         LEFT JOIN retailers r ON r.id = p.retailer_id
          WHERE p.brand_id = ?
          ORDER BY p.purchased_at DESC, p.id DESC
          LIMIT ?",
@@ -322,7 +373,7 @@ async fn recent_purchases(
     Ok(rows
         .into_iter()
         .map(
-            |(at, customer, product, amount, credits, reward, fee)| PurchaseRow {
+            |(at, customer, product, amount, credits, reward, fee, retailer)| PurchaseRow {
                 when: fmt_datetime(at),
                 customer,
                 product,
@@ -337,6 +388,8 @@ async fn recent_purchases(
                 has_reward: reward.is_some(),
                 fee: fee.map(format_paise).unwrap_or_default(),
                 has_fee: fee.is_some(),
+                via_retailer: retailer.is_some(),
+                retailer: retailer.unwrap_or_else(|| "Direct".to_string()),
             },
         )
         .collect())
@@ -381,6 +434,28 @@ async fn overview(
             .bind(brand.id)
             .fetch_one(&mut *conn)
             .await?;
+    let (retailer_sales_month_count, retailer_sales_month_sum): (i64, i64) = sqlx::query_as(
+        "SELECT COUNT(*), COALESCE(SUM(amount_paise), 0) FROM purchases
+         WHERE brand_id = ? AND retailer_id IS NOT NULL
+           AND strftime('%Y-%m', purchased_at, 'unixepoch') = ?",
+    )
+    .bind(brand.id)
+    .bind(&month)
+    .fetch_one(&mut *conn)
+    .await?;
+    let retailer_owed: i64 = sqlx::query_scalar(
+        "SELECT COALESCE(SUM(amount_paise), 0) FROM retailer_earnings
+         WHERE brand_id = ? AND status = 'owed'",
+    )
+    .bind(brand.id)
+    .fetch_one(&mut *conn)
+    .await?;
+    let retailer_active_count: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM brand_retailers WHERE brand_id = ? AND status = 'active'",
+    )
+    .bind(brand.id)
+    .fetch_one(&mut *conn)
+    .await?;
     let customer_count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM customers")
         .fetch_one(&mut *conn)
         .await?;
@@ -458,6 +533,10 @@ async fn overview(
         fees_total: format_paise(fees_total),
         rewards_month_count,
         rewards_month_sum: format_paise(rewards_month_sum),
+        retailer_sales_month_count,
+        retailer_sales_month_sum: format_paise(retailer_sales_month_sum),
+        retailer_owed: format_paise(retailer_owed),
+        retailer_active_count,
         rule_line,
         due_flags,
         customer_count,
@@ -610,6 +689,20 @@ async fn toggle_product(
 // Reward settings
 // ---------------------------------------------------------------------------
 
+async fn active_api_key_prefix(pool: &sqlx::SqlitePool, brand_id: i64) -> String {
+    sqlx::query_scalar(
+        "SELECT key_prefix FROM api_keys
+         WHERE principal_kind = 'brand' AND principal_id = ? AND revoked_at IS NULL
+         ORDER BY id DESC LIMIT 1",
+    )
+    .bind(brand_id)
+    .fetch_optional(pool)
+    .await
+    .ok()
+    .flatten()
+    .unwrap_or_else(|| "none".to_string())
+}
+
 #[derive(Template)]
 #[template(path = "brand_settings.html")]
 struct SettingsPage {
@@ -619,7 +712,7 @@ struct SettingsPage {
     has_flash: bool,
     error: String,
     has_error: bool,
-    api_key: String,
+    api_key_prefix: String,
     percent_selected: bool,
     fixed_selected: bool,
     rule_value: String,
@@ -627,6 +720,11 @@ struct SettingsPage {
     cap_value: String,
     winback_value: String,
     expiry_value: String,
+    retailer_percent_selected: bool,
+    retailer_fixed_selected: bool,
+    retailer_value: String,
+    retailer_bonus_threshold: String,
+    retailer_bonus_paise: String,
 }
 
 #[derive(Deserialize)]
@@ -637,6 +735,14 @@ struct SettingsForm {
     cap: String,
     winback: String,
     expiry_days: String,
+    #[serde(default)]
+    retailer_commission_kind: Option<String>,
+    #[serde(default)]
+    retailer_value: Option<String>,
+    #[serde(default)]
+    retailer_bonus_threshold: Option<String>,
+    #[serde(default)]
+    retailer_bonus_paise: Option<String>,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -650,6 +756,11 @@ fn settings_view(
     cap: String,
     winback: String,
     expiry: String,
+    retailer_kind: &str,
+    retailer_value: String,
+    retailer_bonus_threshold: String,
+    retailer_bonus_paise: String,
+    api_key_prefix: String,
 ) -> SettingsPage {
     let flash = cookies::read_flash(headers).unwrap_or_default();
     SettingsPage {
@@ -659,7 +770,7 @@ fn settings_view(
         flash,
         error: error.clone().unwrap_or_default(),
         has_error: error.is_some(),
-        api_key: brand.api_key.clone(),
+        api_key_prefix,
         percent_selected: kind != "fixed",
         fixed_selected: kind == "fixed",
         rule_value,
@@ -667,6 +778,11 @@ fn settings_view(
         cap_value: cap,
         winback_value: winback,
         expiry_value: expiry,
+        retailer_percent_selected: retailer_kind != "fixed",
+        retailer_fixed_selected: retailer_kind == "fixed",
+        retailer_value,
+        retailer_bonus_threshold,
+        retailer_bonus_paise,
     }
 }
 
@@ -697,6 +813,15 @@ async fn settings_page(
         None => (String::new(), String::new()),
     };
 
+    let (retailer_kind, retailer_value, retailer_bonus_threshold, retailer_bonus_paise) =
+        retailers::defaults_inputs(
+            &brand.retailer_commission_kind,
+            brand.retailer_commission_value,
+            brand.retailer_bonus_threshold_paise,
+            brand.retailer_bonus_paise,
+        );
+
+    let api_key_prefix = active_api_key_prefix(&state.pool, brand.id).await;
     let page = settings_view(
         &brand,
         &headers,
@@ -707,8 +832,43 @@ async fn settings_page(
         cap_value,
         input_value(brand.winback_paise),
         brand.credit_expiry_days.to_string(),
+        &retailer_kind,
+        retailer_value,
+        retailer_bonus_threshold,
+        retailer_bonus_paise,
+        api_key_prefix,
     );
     Ok(cookies::render(&headers, page))
+}
+
+async fn rotate_api_key(
+    State(state): State<AppState>,
+    BrandUser(brand): BrandUser,
+) -> Result<Response, AppError> {
+    let now = now_ts();
+    let mut tx = state.pool.begin().await?;
+    sqlx::query(
+        "UPDATE api_keys SET revoked_at = ? WHERE principal_kind = 'brand' AND principal_id = ? AND revoked_at IS NULL",
+    )
+    .bind(now)
+    .bind(brand.id)
+    .execute(&mut *tx)
+    .await?;
+    let created = auth::create_api_key_tx(&mut tx, "brand", brand.id, "dashboard").await?;
+    sqlx::query("UPDATE brands SET api_key = ? WHERE id = ?")
+        .bind(format!("hashed:{}", auth::hash_api_key(&created.key)))
+        .bind(brand.id)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    Ok(flash_redirect(
+        &state,
+        "/brand/settings",
+        &format!(
+            "New API key (shown once — copy it now): {}. Previous keys were revoked.",
+            created.key
+        ),
+    ))
 }
 
 async fn save_settings(
@@ -723,7 +883,23 @@ async fn save_settings(
         "percent"
     };
 
-    let parsed = (|| -> Result<(i64, i64, i64, i64, i64), String> {
+    let (
+        default_retailer_kind,
+        default_retailer_value,
+        default_retailer_threshold,
+        default_retailer_bonus,
+    ) = retailers::defaults_inputs(
+        &brand.retailer_commission_kind,
+        brand.retailer_commission_value,
+        brand.retailer_bonus_threshold_paise,
+        brand.retailer_bonus_paise,
+    );
+    let default_retailer_kind_for_form = default_retailer_kind.clone();
+    let default_retailer_value_for_form = default_retailer_value.clone();
+    let default_retailer_threshold_for_form = default_retailer_threshold.clone();
+    let default_retailer_bonus_for_form = default_retailer_bonus.clone();
+
+    let parsed = (|| -> Result<(i64, i64, i64, i64, i64, retailers::RetailerTerms), String> {
         let rule_value = if kind == "percent" {
             let bps =
                 parse_percent_bps(&form.rule_value).map_err(|e| format!("Reward rule: {e}"))?;
@@ -752,12 +928,54 @@ async fn save_settings(
         if !(1..=3650).contains(&expiry) {
             return Err("Credit expiry days must be between 1 and 3650.".to_string());
         }
-        Ok((rule_value, budget, cap, winback, expiry))
+
+        let r_kind = match form.retailer_commission_kind.as_deref() {
+            Some("fixed") => "fixed",
+            Some("percent") => "percent",
+            Some(_) => {
+                return Err("Retailer programme: choose percent or fixed commission.".to_string())
+            }
+            None => default_retailer_kind.as_str(),
+        };
+        let r_value = match form.retailer_value.as_deref() {
+            Some(v) if !v.trim().is_empty() => v.to_string(),
+            _ if r_kind == default_retailer_kind => default_retailer_value.clone(),
+            _ => return Err("Retailer programme: enter a commission value.".to_string()),
+        };
+        let r_threshold = form
+            .retailer_bonus_threshold
+            .clone()
+            .unwrap_or_else(|| default_retailer_threshold.clone());
+        let r_bonus = form
+            .retailer_bonus_paise
+            .clone()
+            .unwrap_or_else(|| default_retailer_bonus.clone());
+        let retailer_terms =
+            retailers::parse_terms_inputs(r_kind, &r_value, &r_threshold, &r_bonus)
+                .map_err(|e| format!("Retailer programme: {e}"))?;
+        Ok((rule_value, budget, cap, winback, expiry, retailer_terms))
     })();
 
-    let (rule_value, budget, cap, winback, expiry) = match parsed {
+    let (rule_value, budget, cap, winback, expiry, retailer_terms) = match parsed {
         Ok(values) => values,
         Err(message) => {
+            let form_retailer_kind = form
+                .retailer_commission_kind
+                .clone()
+                .unwrap_or_else(|| default_retailer_kind_for_form.clone());
+            let form_retailer_value = form
+                .retailer_value
+                .clone()
+                .unwrap_or(default_retailer_value_for_form);
+            let form_retailer_threshold = form
+                .retailer_bonus_threshold
+                .clone()
+                .unwrap_or(default_retailer_threshold_for_form);
+            let form_retailer_bonus = form
+                .retailer_bonus_paise
+                .clone()
+                .unwrap_or(default_retailer_bonus_for_form);
+            let api_key_prefix = active_api_key_prefix(&state.pool, brand.id).await;
             let page = settings_view(
                 &brand,
                 &headers,
@@ -768,6 +986,11 @@ async fn save_settings(
                 form.cap,
                 form.winback,
                 form.expiry_days,
+                &form_retailer_kind,
+                form_retailer_value,
+                form_retailer_threshold,
+                form_retailer_bonus,
+                api_key_prefix,
             );
             return Ok(cookies::render(&headers, page));
         }
@@ -798,12 +1021,21 @@ async fn save_settings(
     .bind(cap)
     .execute(&mut *tx)
     .await?;
-    sqlx::query("UPDATE brands SET winback_paise = ?, credit_expiry_days = ? WHERE id = ?")
-        .bind(winback)
-        .bind(expiry)
-        .bind(brand.id)
-        .execute(&mut *tx)
-        .await?;
+    sqlx::query(
+        "UPDATE brands SET winback_paise = ?, credit_expiry_days = ?,
+                retailer_commission_kind = ?, retailer_commission_value = ?,
+                retailer_bonus_threshold_paise = ?, retailer_bonus_paise = ?
+         WHERE id = ?",
+    )
+    .bind(winback)
+    .bind(expiry)
+    .bind(&retailer_terms.kind)
+    .bind(retailer_terms.value)
+    .bind(retailer_terms.bonus_threshold_paise)
+    .bind(retailer_terms.bonus_paise)
+    .bind(brand.id)
+    .execute(&mut *tx)
+    .await?;
     tx.commit().await?;
 
     Ok(flash_redirect(

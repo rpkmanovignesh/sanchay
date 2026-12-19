@@ -1,0 +1,135 @@
+{% extends "brand_base.html" %}
+{% block title %}Retailers{% endblock %}
+{% block content %}
+<header class="page-head">
+  <div>
+    <p class="overline">Retailer channel</p>
+    <h1 class="display">Retail <em>partners</em></h1>
+    <p class="lede">Invite the shops that sell your products. They log attributed sales from their own dashboard; you owe commission plus any monthly volume bonus and record payouts here.</p>
+  </div>
+</header>
+
+<section class="stat-strip">
+  <div>
+    <p class="overline">Active links</p>
+    <strong>{{ active_count }}</strong>
+    <em>Shops logging attributed sales</em>
+  </div>
+  <div>
+    <p class="overline">Invited</p>
+    <strong>{{ invited_count }}</strong>
+    <em>Waiting on a retailer sign-up</em>
+  </div>
+  <div>
+    <p class="overline">Owed to retailers</p>
+    <strong>{{ owed_total }}</strong>
+    <em>Commission and bonuses not yet paid</em>
+  </div>
+  <div>
+    <p class="overline">Paid out</p>
+    <strong>{{ paid_total }}</strong>
+    <em>Recorded payouts to retail shops</em>
+  </div>
+</section>
+
+<section class="form-grid">
+  <div class="stack">
+    <article class="card table-card">
+      <div class="card-head">
+        <div>
+          <p class="overline">All links</p>
+          <h2 class="card-title">Retailer programme</h2>
+        </div>
+        {% if has_links %}<span class="muted small">{{ links_count }} link{% if links_count != 1 %}s{% endif %}</span>{% endif %}
+      </div>
+      {% if has_links %}
+      <div class="table-scroll">
+        <table class="ledger">
+          <thead>
+            <tr><th>Retailer</th><th>Status</th><th>Terms</th><th class="num">Attributed sales</th><th class="num">Owed</th><th></th></tr>
+          </thead>
+          <tbody>
+            {% for l in links %}
+            <tr>
+              <td>
+                <a class="row-link" href="/brand/retailers/{{ l.id }}"><strong>{{ l.display_name }}</strong></a>
+                <span class="sub">{{ l.contact }}</span>
+              </td>
+              <td><span class="pill {{ l.status_class }}">{{ l.status_label }}</span></td>
+              <td>{{ l.commission_line }}<span class="sub">{{ l.bonus_line }}</span></td>
+              <td class="num">{{ l.sales }}<span class="sub">{{ l.sales_count }} sale{% if l.sales_count != 1 %}s{% endif %}</span></td>
+              <td class="num">{% if l.owed_positive %}<span class="credit">{{ l.owed }}</span>{% else %}<span class="muted">{{ l.owed }}</span>{% endif %}</td>
+              <td class="num"><a class="text-link small" href="/brand/retailers/{{ l.id }}">Open →</a></td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      {% else %}
+      <p class="empty">No retailers yet. Invite your first stockist beside this table. If they don't have a Sanchay retailer account yet, the link waits until they register with that email.</p>
+      {% endif %}
+    </article>
+
+    <article class="card quiet-card">
+      <p class="overline">How the channel works</p>
+      <ul class="steps">
+        <li><strong>Invite</strong><span>Enter the shop's email and terms. Existing retailer accounts link straight away; new emails activate on sign-up.</span></li>
+        <li><strong>Sell</strong><span>The shop logs an attributed sale from its dashboard. The customer's reward follows your normal rule, budget and caps.</span></li>
+        <li><strong>Earn</strong><span>Commission is owed on each attributed sale, plus one monthly volume bonus once their monthly sales hit the threshold.</span></li>
+        <li><strong>Payout</strong><span>Record a payout reference when you settle. All currently owed earnings on that link are marked paid. Retailer rewards never come out of your customer reward budget.</span></li>
+      </ul>
+    </article>
+  </div>
+
+  <aside class="stack">
+    <article class="card form-card">
+      <p class="overline">Add a shop</p>
+      <h2 class="card-title">Invite a retailer</h2>
+      {% if has_error %}<div class="alert" role="alert">{{ error }}</div>{% endif %}
+      <form method="post" action="/brand/retailers/invite" class="form">
+        <label class="field">
+          <span>Retailer email</span>
+          <input class="input" type="email" name="email" value="{{ invite_email }}" placeholder="shop@retailer.in" required autocomplete="off">
+          <span class="hint">If they already have a retailer account, the link is active straight away.</span>
+        </label>
+        <div>
+          <span class="field-label">Commission</span>
+          <div class="choice-row">
+            <label class="choice">
+              <input type="radio" name="commission_kind" value="percent" {% if invite_percent_selected %}checked{% endif %}>
+              <span class="choice-body"><strong>Percent of sale</strong><span>Share of the sale price</span></span>
+            </label>
+            <label class="choice">
+              <input type="radio" name="commission_kind" value="fixed" {% if invite_fixed_selected %}checked{% endif %}>
+              <span class="choice-body"><strong>Fixed per sale</strong><span>Same amount each sale</span></span>
+            </label>
+          </div>
+        </div>
+        <label class="field">
+          <span>Commission value</span>
+          <div class="affix"><input type="text" name="commission_value" value="{{ invite_value }}" inputmode="decimal" required><span class="affix-tag affix-end">% / ₹</span></div>
+          <span class="hint">Percent: enter 3 for 3%. Fixed: enter 25 for ₹25 per sale.</span>
+        </label>
+        <div class="field-pair">
+          <label class="field">
+            <span>Monthly bonus threshold</span>
+            <div class="affix"><span class="affix-tag">₹</span><input type="text" name="bonus_threshold" value="{{ invite_bonus_threshold }}" inputmode="decimal" placeholder="e.g. 20000.00"></div>
+          </label>
+          <label class="field">
+            <span>Monthly bonus amount</span>
+            <div class="affix"><span class="affix-tag">₹</span><input type="text" name="bonus_paise" value="{{ invite_bonus_paise }}" inputmode="decimal" placeholder="e.g. 500.00"></div>
+          </label>
+        </div>
+        <p class="hint">Leave both bonus fields blank for no monthly bonus, or fill both to pay it once a month when attributed sales reach the threshold.</p>
+        <button class="btn btn-pine btn-block" type="submit">Send invitation</button>
+      </form>
+      <p class="caption">Terms are saved on this link and can be edited later from the retailer's page.</p>
+    </article>
+
+    <article class="card quiet-card">
+      <p class="overline">Payouts are record-keeping</p>
+      <p class="caption">Sanchay tracks what you owe retailers and what you've paid them. It does not move money between bank accounts — settle with the shop however you normally pay, then record the reference here.</p>
+    </article>
+  </aside>
+</section>
+{% endblock %}

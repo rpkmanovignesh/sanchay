@@ -1,0 +1,184 @@
+{% extends "retailer_base.html" %}
+{% block title %}Overview{% endblock %}
+{% block content %}
+<header class="page-head">
+  <div>
+    <p class="overline">{{ month_label }} · Retailer desk</p>
+    <h1 class="display">Sales &amp; <em>earnings</em></h1>
+    <p class="lede">Attributed sales you log, commission owed by each brand, and how close you are to this month's volume bonuses.</p>
+  </div>
+  <a class="btn btn-pine" href="/retailer/sell">Log a sale</a>
+</header>
+
+<section class="kpi-grid">
+  <article class="card budget-card">
+    <div class="card-top">
+      <div>
+        <p class="overline">Owed to you</p>
+        <div class="big-number">{{ owed }}<span class="big-unit">across {{ active_count }} active link{% if active_count != 1 %}s{% endif %}</span></div>
+      </div>
+      <div class="budget-side">
+        <p class="mini-stat"><span>Sales this month</span><strong>{{ month_sales }}</strong></p>
+        <p class="mini-stat"><span>Earnings this month</span><strong>{{ month_earnings }}</strong></p>
+      </div>
+    </div>
+    <div class="meter" role="img" aria-label="{{ paid_pct }} percent of lifetime earnings paid out"><svg viewBox="0 0 100 8" preserveAspectRatio="none" aria-hidden="true"><rect width="{{ paid_pct }}" height="8"></rect></svg></div>
+    <p class="caption">{{ paid_pct }}% of your {{ lifetime }} lifetime earnings has been paid. {{ month_sales_count }} attributed sale{% if month_sales_count != 1 %}s{% endif %} logged this month.</p>
+  </article>
+
+  <article class="card fee-card">
+    <p class="overline">Paid out so far</p>
+    <div class="big-number">{{ paid }}</div>
+    <p class="caption">Payouts recorded by brands against your earnings ledger. Brands settle the money outside Sanchay and keep the reference here.</p>
+    <div class="fee-foot"><span>Lifetime earned</span><strong>{{ lifetime }}</strong></div>
+  </article>
+</section>
+
+<section class="split">
+  <div class="stack">
+    <article class="card">
+      <div class="card-head">
+        <div>
+          <p class="overline">Linked brands</p>
+          <h2 class="card-title">Your programme links</h2>
+        </div>
+        {% if has_links %}<a class="text-link" href="/retailer/sell">Log a sale →</a>{% endif %}
+      </div>
+      {% if has_links %}
+      <div class="partner-list">
+        {% for l in links %}
+        <div class="partner-card">
+          <div class="partner-head">
+            <div>
+              <p class="partner-name">{{ l.brand_name }}</p>
+              <p class="partner-meta">Owed by this brand: {{ l.owed }}</p>
+            </div>
+            <span class="pill {{ l.status_class }}">{{ l.status_label }}</span>
+          </div>
+          <p class="partner-terms">{{ l.terms_line }}</p>
+          <dl class="partner-facts">
+            <div><dt>This month's sales</dt><dd>{{ l.month_sales }}</dd></div>
+            <div><dt>Sales logged</dt><dd>{{ l.month_count }}</dd></div>
+            <div><dt>Owed</dt><dd>{{ l.owed }}</dd></div>
+          </dl>
+          {% if l.has_bonus %}
+          <div class="bonus-block">
+            <div class="meter meter-sm" role="img" aria-label="{{ l.bonus_pct }} percent toward the monthly bonus"><svg viewBox="0 0 100 8" preserveAspectRatio="none" aria-hidden="true"><rect width="{{ l.bonus_pct }}" height="8"></rect></svg></div>
+            <p class="bonus-line">{% if l.bonus_earned %}<span class="pill pill-pine">Bonus earned</span> {% endif %}{{ l.bonus_caption }}</p>
+          </div>
+          {% else %}
+          <p class="bonus-line">{{ l.bonus_caption }}</p>
+          {% endif %}
+          <div class="partner-foot">
+            {% if l.is_active %}
+            <a class="text-link" href="/retailer/sell">Log a sale for {{ l.brand_name }} →</a>
+            {% else %}
+            <span class="muted small">Paused by the brand — new sales on this link are off until they resume it.</span>
+            {% endif %}
+          </div>
+        </div>
+        {% endfor %}
+      </div>
+      {% else %}
+      <p class="empty">No brands linked yet. When a brand invites this email, their link and terms appear here. Ask the brands you stock to add your shop from their retailer desk.</p>
+      {% endif %}
+    </article>
+
+    <article class="card table-card">
+      <div class="card-head">
+        <div>
+          <p class="overline">Newest first</p>
+          <h2 class="card-title">Recent attributed sales</h2>
+        </div>
+        <span class="muted small">last 10</span>
+      </div>
+      {% if has_sales %}
+      <div class="table-scroll">
+        <table class="ledger">
+          <thead>
+            <tr><th>When</th><th>Brand</th><th>Customer</th><th>Product</th><th class="num">Amount</th><th class="num">Commission</th></tr>
+          </thead>
+          <tbody>
+            {% for s in sales %}
+            <tr>
+              <td class="muted nowrap">{{ s.when }}</td>
+              <td><strong>{{ s.brand }}</strong></td>
+              <td>{{ s.customer }}</td>
+              <td>{{ s.product }}</td>
+              <td class="num">{{ s.amount }}</td>
+              <td class="num">{% if s.has_commission %}<span class="credit">{{ s.commission }}</span>{% else %}<span class="dash">—</span>{% endif %}</td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      {% else %}
+      <p class="empty">No attributed sales yet. Pick a linked brand's product and log your first sale.</p>
+      {% endif %}
+    </article>
+  </div>
+
+  <aside class="stack">
+    <article class="card">
+      <p class="overline">Quick step</p>
+      <h2 class="card-title">Log a counter sale</h2>
+      <p class="caption">Choose a product from an active brand link and enter the customer's Sanchay email. Your commission is added to earnings in the same step.</p>
+      <div class="card-actions"><a class="btn btn-pine btn-sm" href="/retailer/sell">Open the sale desk</a></div>
+    </article>
+
+    <article class="card">
+      <div class="card-head">
+        <div>
+          <p class="overline">Earnings</p>
+          <h2 class="card-title">Latest ledger entries</h2>
+        </div>
+        <a class="text-link small" href="/retailer/earnings">All earnings →</a>
+      </div>
+      {% if has_earnings %}
+      <ul class="feed">
+        {% for e in earnings %}
+        <li>
+          <div class="feed-main">
+            <strong>{{ e.title }}</strong>
+            <span>{{ e.detail }}</span>
+            <span class="feed-when">{{ e.when }}</span>
+          </div>
+          <div class="feed-side">
+            <span class="credit">{{ e.amount }}</span>
+            <span class="feed-when"><span class="pill {{ e.status_class }}">{{ e.status_label }}</span></span>
+          </div>
+        </li>
+        {% endfor %}
+      </ul>
+      {% else %}
+      <p class="empty">No earnings yet. Your commission on each attributed sale will show here.</p>
+      {% endif %}
+    </article>
+
+    <article class="card">
+      <div class="card-head">
+        <div>
+          <p class="overline">Settlements</p>
+          <h2 class="card-title">Recent payouts</h2>
+        </div>
+      </div>
+      {% if has_payouts %}
+      <ul class="feed">
+        {% for p in payouts %}
+        <li>
+          <div class="feed-main">
+            <strong>{{ p.brand }}</strong>
+            <span>Ref: {{ p.reference }}{% if p.has_note %} · {{ p.note }}{% endif %}</span>
+            <span class="feed-when">{{ p.when }}</span>
+          </div>
+          <div class="feed-side"><span class="credit">{{ p.amount }}</span></div>
+        </li>
+        {% endfor %}
+      </ul>
+      {% else %}
+      <p class="empty">No payouts recorded yet. Brands record a payout here once they settle what they owe you.</p>
+      {% endif %}
+    </article>
+  </aside>
+</section>
+{% endblock %}

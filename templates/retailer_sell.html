@@ -1,0 +1,86 @@
+{% extends "retailer_base.html" %}
+{% block title %}Log a sale{% endblock %}
+{% block content %}
+<header class="page-head">
+  <div>
+    <p class="overline">Counter sale</p>
+    <h1 class="display">Log a <em>sale</em></h1>
+    <p class="lede">Record a sale you made from an active brand link. The customer's reward and your commission both run automatically from the same transaction.</p>
+  </div>
+</header>
+
+<section class="form-grid">
+  <div class="stack">
+    <article class="card form-card">
+      <p class="overline">Attributed sale</p>
+      <h2 class="card-title">Sale details</h2>
+      {% if has_products %}
+      <form method="post" action="/retailer/sell" class="form">
+        <label class="field">
+          <span>Product</span>
+          <select class="input" name="product_id" required>
+            <option value="" disabled selected>Choose a brand product</option>
+            {% for g in groups %}
+            <optgroup label="{{ g.brand_name }}">
+              {% for p in g.products %}<option value="{{ p.id }}">{{ p.label }}</option>{% endfor %}
+            </optgroup>
+            {% endfor %}
+          </select>
+          <span class="hint">Only active brand links and available products appear here.</span>
+        </label>
+        <label class="field">
+          <span>Customer email</span>
+          <input class="input" type="email" name="customer_email" placeholder="customer@example.com" required autocomplete="off">
+          <span class="hint">The customer needs a Sanchay customer account so the brand's reward lands in their brand wallet. If they don't have one yet, ask them to sign up in the customer app first.</span>
+        </label>
+        <button class="btn btn-pine btn-block" type="submit">Log sale &amp; earn commission</button>
+      </form>
+      {% else %}
+        {% if has_any_links %}
+        <p class="empty">None of your linked brands has an available product right now. Check back when a link is resumed or a brand restocks a product.</p>
+        {% else %}
+        <p class="empty">No active brand links yet. Once a brand invites this email and you're linked, their products appear here to log sales.</p>
+        {% endif %}
+      {% endif %}
+    </article>
+
+    <article class="card quiet-card">
+      <p class="overline">What happens next</p>
+      <ul class="steps">
+        <li><strong>Sale</strong><span>The purchase is recorded for the brand's ledger at the listed product price, attributed to your shop.</span></li>
+        <li><strong>Reward</strong><span>The brand's reward rule, monthly budget and customer cap run exactly as they would on the brand desk.</span></li>
+        <li><strong>Commission</strong><span>Your commission and any monthly volume bonus are added to earnings as owed by that brand.</span></li>
+        <li><strong>Payout</strong><span>When the brand settles up, they record the payout reference against your earnings ledger.</span></li>
+      </ul>
+    </article>
+  </div>
+
+  <aside class="stack">
+    <article class="card">
+      <p class="overline">Your active terms</p>
+      <h2 class="card-title">Commission &amp; bonuses</h2>
+      {% if has_terms %}
+      <ul class="feed">
+        {% for t in terms %}
+        <li>
+          <div class="feed-main">
+            <strong>{{ t.brand_name }}</strong>
+            <span>{{ t.commission }}</span>
+            <span>{{ t.bonus }}</span>
+          </div>
+        </li>
+        {% endfor %}
+      </ul>
+      {% else %}
+      <p class="empty">No active links. Logging sales unlocks when a brand links your shop.</p>
+      {% endif %}
+      <p class="caption">Terms are set per brand link and the brand can edit them. Each sale keeps the commission that applied when you logged it.</p>
+    </article>
+
+    <article class="card quiet-card">
+      <p class="overline">Good to know</p>
+      <p class="caption">Commission is calculated on the full listed sale price. Retailer earnings are separate from customer reward credits and never come out of the brand's reward budget. Sanchay doesn't move money between bank accounts — it records what is owed and what has been paid.</p>
+    </article>
+  </aside>
+</section>
+{% endblock %}

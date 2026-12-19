@@ -1,4 +1,3 @@
-use std::sync::Arc;
 use std::time::Duration;
 
 use sanchay::churn::GapRuleModel;
@@ -24,10 +23,15 @@ async fn main() -> anyhow::Result<()> {
         tracing::info!("database was empty — demo data seeded");
     }
 
-    let state = AppState {
-        pool,
-        cfg: Arc::new(cfg),
-    };
+    let state = AppState::new(pool, cfg)?;
+    if state.pqc.key_id().is_empty() {
+        anyhow::bail!("PQC key failed to initialise");
+    }
+    tracing::info!(
+        pqc_key_id = state.pqc.key_id(),
+        pqc_algorithm = sanchay::pqc::ALGORITHM,
+        "post-quantum hybrid key loaded"
+    );
 
     spawn_daily_jobs(state.clone());
 

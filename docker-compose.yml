@@ -12,6 +12,11 @@ services:
       SESSION_DAYS: "30"
       # Set to "true" when serving over HTTPS so session cookies get the Secure flag.
       COOKIE_SECURE: "false"
+      # Redirect plaintext HTTP to HTTPS when running behind a TLS-terminating proxy.
+      FORCE_HTTPS: "false"
+      # Persistent post-quantum hybrid key (generated on first boot, mode 0600).
+      # For multi-instance or serverless deployments set SANCHAY_PQC_SECRET_KEY instead.
+      PQC_KEY_FILE: "/data/pqc.key"
       SEED_ON_EMPTY: "true"
     volumes:
       - sanchay-data:/data

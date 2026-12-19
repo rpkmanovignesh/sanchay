@@ -17,6 +17,7 @@ pub async fn connect(database_url: &str) -> anyhow::Result<SqlitePool> {
         .journal_mode(SqliteJournalMode::Wal)
         .synchronous(SqliteSynchronous::Normal)
         .foreign_keys(true)
+        .pragma("secure_delete", "ON")
         .busy_timeout(Duration::from_secs(5));
 
     let pool = SqlitePoolOptions::new()
@@ -29,6 +30,10 @@ pub async fn connect(database_url: &str) -> anyhow::Result<SqlitePool> {
         .run(&pool)
         .await
         .context("running database migrations")?;
+
+    crate::auth::migrate_legacy_api_keys(&pool)
+        .await
+        .context("migrating legacy API keys to hashed storage")?;
 
     Ok(pool)
 }

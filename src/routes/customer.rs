@@ -96,6 +96,19 @@ async fn login_submit(
     Form(form): Form<LoginForm>,
 ) -> Result<Response, AppError> {
     let email = form.email.trim().to_lowercase();
+    let guard_key = format!(
+        "login:customer:{}",
+        email.chars().take(254).collect::<String>()
+    );
+    if state.limiter.hit(&guard_key, 5, 900).is_err() {
+        return Ok(customer_auth(
+            true,
+            &headers,
+            Some("Too many sign-in attempts. Please wait a few minutes and try again.".to_string()),
+            String::new(),
+            email,
+        ));
+    }
     let customer: Option<Customer> = sqlx::query_as(
         "SELECT id, name, email, password_hash, created_at FROM customers WHERE email = ?",
     )
@@ -105,6 +118,7 @@ async fn login_submit(
 
     if let Some(customer) = customer {
         if auth::verify_password(&form.password, &customer.password_hash) {
+            state.limiter.clear(&guard_key);
             let token =
                 auth::create_session(&state.pool, "customer", customer.id, state.cfg.session_days)
                     .await?;
@@ -123,6 +137,8 @@ async fn login_submit(
             );
             return Ok(res);
         }
+    } else {
+        auth::verify_dummy_password(&form.password);
     }
 
     Ok(customer_auth(
@@ -143,14 +159,14 @@ async fn register_submit(
     let email = form.email.trim().to_lowercase();
 
     let mut problems: Vec<String> = Vec::new();
-    if name.is_empty() {
-        problems.push("Enter your name.".to_string());
+    if name.is_empty() || name.chars().count() > 80 {
+        problems.push("Enter your name (up to 80 characters).".to_string());
     }
     if !auth::valid_email(&email) {
         problems.push("Enter a valid email address.".to_string());
     }
-    if form.password.len() < 8 {
-        problems.push("Password must be at least 8 characters.".to_string());
+    if let Some(problem) = auth::password_problem(&form.password) {
+        problems.push(problem.to_string());
     }
     if auth::valid_email(&email) {
         let taken: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM customers WHERE email = ?")

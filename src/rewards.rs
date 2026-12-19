@@ -99,7 +99,9 @@ pub struct RedeemOutcome {
 
 pub async fn load_brand(conn: &mut SqliteConnection, brand_id: i64) -> sqlx::Result<Option<Brand>> {
     sqlx::query_as::<_, Brand>(
-        "SELECT id, name, slug, email, password_hash, api_key, winback_paise, credit_expiry_days, created_at
+        "SELECT id, name, slug, email, password_hash, api_key, winback_paise, credit_expiry_days,
+                retailer_commission_kind, retailer_commission_value, retailer_bonus_threshold_paise,
+                retailer_bonus_paise, created_at
          FROM brands WHERE id = ?",
     )
     .bind(brand_id)
@@ -259,14 +261,40 @@ pub async fn log_purchase(
     purchased_at: i64,
 ) -> Result<PurchaseLogged, RewardError> {
     let mut tx = pool.begin().await?;
+    let logged = log_purchase_in_tx(
+        &mut tx,
+        cfg,
+        brand_id,
+        customer_id,
+        product_id,
+        None,
+        purchased_at,
+    )
+    .await?;
+    tx.commit().await?;
+    Ok(logged)
+}
 
-    let brand = load_brand(&mut tx, brand_id)
+/// The body of a purchase log, for callers that already hold a transaction.
+/// `retailer_id` attributes the sale to a retail shop when it came through a
+/// retailer's dashboard; the reward, budget, cap and fee logic is identical.
+#[allow(clippy::too_many_arguments)]
+pub async fn log_purchase_in_tx(
+    conn: &mut SqliteConnection,
+    cfg: &Config,
+    brand_id: i64,
+    customer_id: i64,
+    product_id: i64,
+    retailer_id: Option<i64>,
+    purchased_at: i64,
+) -> Result<PurchaseLogged, RewardError> {
+    let brand = load_brand(conn, brand_id)
         .await?
         .ok_or(RewardError::BrandNotFound)?;
 
     let customer_exists: Option<i64> = sqlx::query_scalar("SELECT id FROM customers WHERE id = ?")
         .bind(customer_id)
-        .fetch_optional(&mut *tx)
+        .fetch_optional(&mut *conn)
         .await?;
     if customer_exists.is_none() {
         return Err(RewardError::CustomerNotFound);
@@ -278,13 +306,13 @@ pub async fn log_purchase(
     )
     .bind(product_id)
     .bind(brand_id)
-    .fetch_optional(&mut *tx)
+    .fetch_optional(&mut *conn)
     .await?
     .ok_or(RewardError::ProductNotFound)?;
 
     let purchase_id: i64 = sqlx::query_scalar(
-        "INSERT INTO purchases (customer_id, brand_id, product_id, amount_paise, credits_applied_paise, purchased_at, created_at)
-         VALUES (?, ?, ?, ?, 0, ?, ?) RETURNING id",
+        "INSERT INTO purchases (customer_id, brand_id, product_id, amount_paise, credits_applied_paise, purchased_at, created_at, retailer_id)
+         VALUES (?, ?, ?, ?, 0, ?, ?, ?) RETURNING id",
     )
     .bind(customer_id)
     .bind(brand_id)
@@ -292,15 +320,16 @@ pub async fn log_purchase(
     .bind(product.price_paise)
     .bind(purchased_at)
     .bind(purchased_at)
-    .fetch_one(&mut *tx)
+    .bind(retailer_id)
+    .fetch_one(&mut *conn)
     .await?;
 
-    let outcome = match load_rule(&mut tx, brand_id).await? {
+    let outcome = match load_rule(conn, brand_id).await? {
         None => IssueOutcome::Skipped(SkipReason::NoRuleConfigured),
         Some(rule) => {
             let reward = calc_reward_paise(&rule, product.price_paise);
             try_issue(
-                &mut tx,
+                conn,
                 cfg,
                 customer_id,
                 &brand,
@@ -314,7 +343,6 @@ pub async fn log_purchase(
         }
     };
 
-    tx.commit().await?;
     Ok(PurchaseLogged {
         purchase_id,
         outcome,

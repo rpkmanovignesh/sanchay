@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% if is_login %}Retailer login{% else %}Link your shop{% endif %} · Sanchay</title>
+  <link rel="icon" type="image/svg+xml" href="/static/favicon.svg">
+  <link rel="stylesheet" href="/static/app.css">
+</head>
+<body class="auth-body">
+<main class="auth-split">
+  <section class="auth-pitch">
+    <a class="wordmark wordmark-light" href="/retailer/login">
+      <svg class="mark" viewBox="0 0 32 32" width="26" height="26" aria-hidden="true"><circle class="mark-ring" cx="12.5" cy="16" r="9"/><circle class="mark-dot" cx="19.5" cy="16" r="9"/></svg>
+      <span class="wordmark-text">Sanchay</span>
+    </a>
+    <div class="auth-pitch-body">
+      <p class="overline overline-light">Retailer desk</p>
+      <h1 class="auth-headline">Sell the brands<br><em>you believe in.</em></h1>
+      <p class="auth-sub">Log attributed sales from your counter, earn a cash commission on every one, and unlock a monthly volume bonus when your shelves move a brand's products.</p>
+    </div>
+    <ul class="auth-points">
+      <li><span>01</span>One dashboard for every brand that links your shop</li>
+      <li><span>02</span>Commission added to your earnings on each sale</li>
+      <li><span>03</span>Monthly volume bonuses and payout history in one ledger</li>
+    </ul>
+    <span class="auth-ornament" aria-hidden="true">₹</span>
+  </section>
+
+  <section class="auth-panel">
+    <div class="auth-card">
+      <p class="overline">{% if is_login %}Welcome back{% else %}Retailer account{% endif %}</p>
+      <h2 class="display-sm">{% if is_login %}Log in to your desk{% else %}Link your shop{% endif %}</h2>
+
+      {% if has_flash %}<div class="flash" role="status"><span class="flash-mark">✓</span><span>{{ flash }}</span></div>{% endif %}
+      {% if has_error %}<div class="alert" role="alert">{{ error }}</div>{% endif %}
+
+      {% if is_login %}
+      <form method="post" action="/retailer/login" class="form">
+        <label class="field"><span>Work email</span><input class="input" type="email" name="email" value="{{ email_value }}" placeholder="shop@yourstore.in" required autocomplete="email"></label>
+        <label class="field"><span>Password</span><input class="input" type="password" name="password" required autocomplete="current-password"></label>
+        <button class="btn btn-pine btn-block" type="submit">Log in</button>
+      </form>
+      <p class="auth-switch">New retailer? <a class="text-link" href="/retailer/register">Create a retailer account</a></p>
+      {% else %}
+      <form method="post" action="/retailer/register" class="form">
+        <label class="field"><span>Shop or business name</span><input class="input" type="text" name="name" value="{{ name_value }}" placeholder="e.g. Greenleaf Grocers" required maxlength="100" autocomplete="organization"></label>
+        <label class="field"><span>Work email</span><input class="input" type="email" name="email" value="{{ email_value }}" placeholder="shop@yourstore.in" required autocomplete="email"></label>
+        <div class="field-pair">
+          <label class="field"><span>Phone <span class="field-optional">optional</span></span><input class="input" type="text" name="phone" value="{{ phone_value }}" placeholder="+91 …" maxlength="30" autocomplete="tel"></label>
+          <label class="field"><span>City <span class="field-optional">optional</span></span><input class="input" type="text" name="city" value="{{ city_value }}" placeholder="Bengaluru" maxlength="80" autocomplete="address-level2"></label>
+        </div>
+        <label class="field"><span>Password</span><input class="input" type="password" name="password" placeholder="At least 8 characters" required minlength="8" autocomplete="new-password"></label>
+        <p class="hint">Use the same email a brand invited. Invitations waiting on that email activate as soon as you register.</p>
+        <button class="btn btn-pine btn-block" type="submit">Create retailer account</button>
+      </form>
+      <p class="auth-switch">Already have a desk? <a class="text-link" href="/retailer/login">Log in</a></p>
+      {% endif %}
+
+      <div class="demo-note"><span class="dot dot-marigold"></span><span>Demo retailer: <code>hello@greenleafgrocers.in</code> · <code>demo1234</code></span></div>
+    </div>
+    <p class="auth-foot">Run a brand? <a class="text-link" href="/brand/login">Open the brand desk →</a></p>
+  </section>
+</main>
+</body>
+</html>

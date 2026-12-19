@@ -23,7 +23,7 @@
       <div class="table-scroll">
         <table class="ledger">
           <thead>
-            <tr><th>When</th><th>Customer</th><th>Product</th><th class="num">Amount</th><th class="num">Reward</th><th class="num">Fee</th></tr>
+            <tr><th>When</th><th>Customer</th><th>Product</th><th>Channel</th><th class="num">Amount</th><th class="num">Reward</th><th class="num">Fee</th></tr>
           </thead>
           <tbody>
             {% for p in purchases %}
@@ -31,6 +31,7 @@
               <td class="muted nowrap">{{ p.when }}</td>
               <td><strong>{{ p.customer }}</strong></td>
               <td>{{ p.product }}</td>
+              <td>{% if p.via_retailer %}<span class="pill pill-marigold">{{ p.retailer }}</span>{% else %}<span class="muted">Direct</span>{% endif %}</td>
               <td class="num">{{ p.amount }}{% if p.has_note %}<span class="sub">{{ p.note }}</span>{% endif %}</td>
               <td class="num">{% if p.has_reward %}<span class="credit">{{ p.reward }}</span>{% else %}<span class="dash">—</span>{% endif %}</td>
               <td class="num muted">{% if p.has_fee %}{{ p.fee }}{% else %}<span class="dash">—</span>{% endif %}</td>
@@ -82,6 +83,7 @@
       <ul class="steps">
         <li><strong>This desk</strong><span>Log a counter sale in seconds.</span></li>
         <li><strong>Your POS</strong><span>POST to <code>/api/v1/purchases</code> with your brand API key.</span></li>
+        <li><strong>Retail shops</strong><span>Linked retailers log attributed sales from their own dashboard and earn commission.</span></li>
         <li><strong>Customer redemption</strong><span>When a customer spends credits, the purchase is recorded here too.</span></li>
       </ul>
     </article>

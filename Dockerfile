@@ -40,6 +40,8 @@ ENV DATABASE_URL=sqlite:///data/sanchay.db \
     CHURN_MARGIN_PCT=25 \
     SESSION_DAYS=30 \
     COOKIE_SECURE=false \
+    FORCE_HTTPS=false \
+    PQC_KEY_FILE=/data/pqc.key \
     SEED_ON_EMPTY=true
 
 VOLUME ["/data"]

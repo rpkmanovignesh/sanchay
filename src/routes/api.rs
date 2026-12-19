@@ -16,7 +16,7 @@ use crate::rewards::{self, IssueOutcome, RewardError};
 use crate::timeutil::{iso, now_ts};
 use crate::AppState;
 
-pub fn router() -> Router<AppState> {
+pub fn router(state: &AppState) -> Router<AppState> {
     Router::new()
         .route("/api/v1/auth/register", post(api_register))
         .route("/api/v1/auth/login", post(api_login))
@@ -25,6 +25,10 @@ pub fn router() -> Router<AppState> {
         .route("/api/v1/brands/{id}", get(api_brand_detail))
         .route("/api/v1/redeem", post(api_redeem))
         .route("/api/v1/purchases", post(api_purchase))
+        .layer(axum::middleware::from_fn_with_state(
+            state.clone(),
+            super::api_service::pqc_layer,
+        ))
 }
 
 #[derive(Deserialize)]
@@ -57,7 +61,7 @@ fn customer_json(customer: &Customer) -> Value {
     json!({ "id": customer.id, "name": customer.name, "email": customer.email })
 }
 
-fn reward_error(err: RewardError) -> Response {
+pub(crate) fn reward_error(err: RewardError) -> Response {
     match err {
         RewardError::InsufficientCredits => json_error(
             StatusCode::CONFLICT,
@@ -107,10 +111,8 @@ async fn api_register(
         Some("Enter your name (up to 80 characters)")
     } else if !auth::valid_email(&email) {
         Some("Enter a valid email address")
-    } else if req.password.len() < 8 {
-        Some("Password must be at least 8 characters")
     } else {
-        None
+        auth::password_problem(&req.password)
     };
     if let Some(problem) = problem {
         return Ok(json_error(
@@ -161,6 +163,17 @@ async fn api_login(
     Json(req): Json<LoginReq>,
 ) -> Result<Response, AppError> {
     let email = req.email.trim().to_lowercase();
+    let guard_key = format!(
+        "login:customer-api:{}",
+        email.chars().take(254).collect::<String>()
+    );
+    if state.limiter.hit(&guard_key, 5, 900).is_err() {
+        return Ok(json_error(
+            StatusCode::TOO_MANY_REQUESTS,
+            "rate_limited",
+            "Too many sign-in attempts — wait a few minutes and try again",
+        ));
+    }
     let customer: Option<Customer> = sqlx::query_as(
         "SELECT id, name, email, password_hash, created_at FROM customers WHERE email = ?",
     )
@@ -169,6 +182,7 @@ async fn api_login(
     .await?;
 
     let Some(customer) = customer else {
+        auth::verify_dummy_password(&req.password);
         return Ok(json_error(
             StatusCode::UNAUTHORIZED,
             "invalid_credentials",
@@ -182,6 +196,7 @@ async fn api_login(
             "Invalid email or password",
         ));
     }
+    state.limiter.clear(&guard_key);
 
     let token =
         auth::create_session(&state.pool, "customer", customer.id, state.cfg.session_days).await?;
@@ -367,17 +382,22 @@ async fn api_purchase(
         ));
     };
 
-    let brand_id: Option<i64> = sqlx::query_scalar("SELECT id FROM brands WHERE api_key = ?")
-        .bind(api_key)
-        .fetch_optional(&state.pool)
-        .await?;
-    let Some(brand_id) = brand_id else {
+    let Some((kind, brand_id, _key_id)) =
+        auth::authenticate_api_key(&state.pool, api_key, Some("brand")).await
+    else {
         return Ok(json_error(
             StatusCode::UNAUTHORIZED,
             "invalid_api_key",
             "That API key is not recognised",
         ));
     };
+    if kind != "brand" {
+        return Ok(json_error(
+            StatusCode::UNAUTHORIZED,
+            "invalid_api_key",
+            "That API key is not recognised",
+        ));
+    }
 
     let email = req.customer_email.trim().to_lowercase();
     let customer_id: Option<i64> = sqlx::query_scalar("SELECT id FROM customers WHERE email = ?")

@@ -338,8 +338,9 @@ select.input {
 .mini-stat strong { font-size: .95rem; font-weight: 600; font-variant-numeric: tabular-nums; }
 
 .meter { height: 8px; border-radius: 99px; background: var(--paper-deep); overflow: hidden; margin-top: 20px; }
-.meter span { display: block; height: 100%; border-radius: inherit; background: linear-gradient(90deg, var(--pine-bright), var(--pine)); min-width: 2px; }
-.meter-low span { background: linear-gradient(90deg, var(--marigold), #C97C1B); }
+.meter svg { display: block; width: 100%; height: 100%; }
+.meter rect { fill: var(--pine); }
+.meter-low rect { fill: var(--marigold); }
 
 .fee-card { display: flex; flex-direction: column; background: var(--pine); border-color: var(--pine); color: #F4EFE4; position: relative; overflow: hidden; }
 .fee-card::after {
@@ -639,4 +640,53 @@ select.input {
 
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
+}
+
+/* ------------------------------------------------------------------ */
+/* Retailer channel                                                    */
+/* ------------------------------------------------------------------ */
+
+.field-optional { color: var(--muted); font-weight: 400; font-size: .72rem; text-transform: none; letter-spacing: 0; }
+.field-label { display: block; font-size: .8rem; font-weight: 600; color: var(--ink-soft); letter-spacing: .01em; margin-bottom: 6px; }
+.back-link { display: inline-block; font-size: .82rem; font-weight: 600; color: var(--muted); margin-bottom: 8px; transition: color .15s; }
+.back-link:hover { color: var(--pine); }
+.title-with-pill { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.title-with-pill .display { margin: 4px 0 6px; }
+.row-link { color: var(--ink); }
+.row-link:hover { color: var(--pine); text-decoration: underline; text-decoration-color: rgba(27, 67, 50, .28); text-underline-offset: 3px; }
+
+.partner-list { display: flex; flex-direction: column; gap: 14px; }
+.partner-card { display: flex; flex-direction: column; gap: 10px; padding: 16px 18px; border-radius: 14px; background: var(--paper); border: 1px solid var(--line); }
+.partner-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }
+.partner-name { font-family: var(--serif); font-weight: 500; font-size: 1.14rem; line-height: 1.2; letter-spacing: -0.015em; }
+.partner-meta { font-size: .8rem; color: var(--muted); margin-top: 2px; }
+.partner-terms { font-size: .88rem; color: var(--ink-soft); line-height: 1.5; }
+.partner-facts { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin: 0; padding-top: 10px; border-top: 1px solid var(--line); }
+.partner-facts dt { font-size: .64rem; text-transform: uppercase; letter-spacing: .1em; color: var(--muted); font-weight: 600; }
+.partner-facts dd { font-family: var(--serif); font-size: 1.02rem; font-weight: 500; margin-top: 2px; font-variant-numeric: tabular-nums; }
+.bonus-block { display: flex; flex-direction: column; gap: 6px; }
+.meter-sm { margin-top: 0; height: 6px; }
+.bonus-line { font-size: .8rem; color: var(--muted); line-height: 1.45; }
+.bonus-line .pill { margin-right: 4px; }
+.partner-foot { padding-top: 2px; }
+
+.feed { display: flex; flex-direction: column; }
+.feed li { display: flex; justify-content: space-between; align-items: flex-start; gap: 14px; padding: 12px 0; border-bottom: 1px solid var(--line); }
+.feed li:first-child { padding-top: 4px; }
+.feed li:last-child { border-bottom: 0; padding-bottom: 0; }
+.feed-main { min-width: 0; }
+.feed-main strong { display: block; font-weight: 600; font-size: .9rem; line-height: 1.35; }
+.feed-main > span { display: block; font-size: .8rem; color: var(--muted); line-height: 1.45; margin-top: 2px; overflow-wrap: anywhere; }
+.feed-main > .feed-when { font-size: .72rem; }
+.feed-side { flex: none; display: flex; flex-direction: column; align-items: flex-end; gap: 4px; text-align: right; font-variant-numeric: tabular-nums; }
+.feed-side .feed-when { display: block; font-size: .72rem; color: var(--muted); }
+.feed-side .credit { font-size: .9rem; }
+.feed-block { margin-top: 18px; padding-top: 16px; border-top: 1px solid var(--line); }
+.feed-block .code-label { margin-top: 0; }
+.payout-form { margin-top: 16px; }
+.inline-form { display: block; margin-top: 14px; }
+
+@media (max-width: 520px) {
+  .partner-facts { grid-template-columns: 1fr; }
+  .partner-head { flex-direction: column; }
 }

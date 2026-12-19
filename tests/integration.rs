@@ -5,9 +5,10 @@ use sanchay::churn::{Assessment, ChurnModel, Features, GapRuleModel};
 use sanchay::config::Config;
 use sanchay::ledger::{self, Entry};
 use sanchay::models::RewardRule;
+use sanchay::retailers::{self, RetailerError, RetailerTerms};
 use sanchay::rewards::{self, IssueOutcome, RewardError, SkipReason};
 use sanchay::timeutil::{month_key, DAY};
-use sanchay::{db, expiry, winback};
+use sanchay::{auth, db, expiry, winback};
 use sqlx::SqlitePool;
 use tempfile::TempDir;
 
@@ -119,6 +120,28 @@ impl Env {
         .unwrap()
     }
 
+    async fn retailer(&self, name: &str, email: &str) -> i64 {
+        sqlx::query_scalar(
+            "INSERT INTO retailers (name, email, phone, city, password_hash, created_at)
+             VALUES (?, ?, '', '', 'x', ?) RETURNING id",
+        )
+        .bind(name)
+        .bind(email)
+        .bind(NOW - 400 * DAY)
+        .fetch_one(&self.pool)
+        .await
+        .unwrap()
+    }
+
+    async fn link_id(&self, brand_id: i64, retailer_id: i64) -> i64 {
+        sqlx::query_scalar("SELECT id FROM brand_retailers WHERE brand_id = ? AND retailer_id = ?")
+            .bind(brand_id)
+            .bind(retailer_id)
+            .fetch_one(&self.pool)
+            .await
+            .unwrap()
+    }
+
     async fn balance(&self, customer_id: i64, brand_id: i64) -> i64 {
         let mut conn = self.pool.acquire().await.unwrap();
         ledger::balance(&mut conn, customer_id, brand_id)
@@ -155,6 +178,15 @@ impl Env {
         .execute(&self.pool)
         .await
         .unwrap();
+    }
+}
+
+fn terms(kind: &str, value: i64, bonus_threshold_paise: i64, bonus_paise: i64) -> RetailerTerms {
+    RetailerTerms {
+        kind: kind.to_string(),
+        value,
+        bonus_threshold_paise,
+        bonus_paise,
     }
 }
 
@@ -767,4 +799,832 @@ async fn churn_model_is_swappable() {
             .await
             .unwrap();
     assert!(reason.contains("Custom model flagged"));
+}
+
+// ---------------------------------------------------------------------------
+// Retailer channel
+// ---------------------------------------------------------------------------
+
+#[tokio::test]
+async fn attributed_sale_pays_percent_commission_without_touching_reward_budget() {
+    let env = Env::new().await;
+    let brand = env
+        .brand(
+            "Malt & Moss",
+            Some(("percent", 1000)),
+            Some((600_000, 400_000)),
+            7_500,
+            180,
+        )
+        .await;
+    let customer = env.customer("Meera Nair").await;
+    let product = env.product(brand, "Monsoon Malabar", 100_000).await;
+    let retailer = env
+        .retailer("Greenleaf Grocers", "hello@greenleaf.test")
+        .await;
+
+    // Invitations are case-insensitive and link existing retailers immediately.
+    let outcome = retailers::invite_retailer(
+        &env.pool,
+        brand,
+        "HELLO@Greenleaf.Test",
+        &terms("percent", 300, 0, 0),
+        NOW,
+    )
+    .await
+    .unwrap();
+    assert!(outcome.linked_now);
+    assert_eq!(outcome.retailer_name, "Greenleaf Grocers");
+
+    let dup = retailers::invite_retailer(
+        &env.pool,
+        brand,
+        "hello@greenleaf.test",
+        &terms("percent", 300, 0, 0),
+        NOW,
+    )
+    .await
+    .unwrap_err();
+    assert!(matches!(dup, RetailerError::AlreadyLinked));
+
+    let sale = retailers::log_sale(
+        &env.pool,
+        &env.cfg,
+        retailer,
+        brand,
+        product,
+        "MEERA.NAIR@c.test",
+        NOW,
+    )
+    .await
+    .unwrap();
+    assert_eq!(sale.customer_id, customer);
+    assert_eq!(sale.customer_name, "Meera Nair");
+    assert_eq!(sale.amount_paise, 100_000);
+    assert_eq!(sale.commission_paise, 3_000);
+    assert_eq!(sale.bonus_paise, 0);
+    assert!(matches!(sale.purchase.outcome, IssueOutcome::Issued(_)));
+
+    // The customer still earns the brand's 10% reward, and the platform fee is
+    // recorded as usual. The retailer commission is a separate brand liability.
+    assert_eq!(env.balance(customer, brand).await, 10_000);
+    let fee: i64 = sqlx::query_scalar("SELECT fee_paise FROM platform_fees")
+        .fetch_one(&env.pool)
+        .await
+        .unwrap();
+    assert_eq!(fee, 1_000);
+    let month = month_key(NOW);
+    let mut conn = env.pool.acquire().await.unwrap();
+    let used = rewards::brand_month_rewards(&mut conn, brand, &month)
+        .await
+        .unwrap();
+    drop(conn);
+    assert_eq!(used, 10_000);
+
+    let earning: (String, String, i64, String) = sqlx::query_as(
+        "SELECT kind, status, amount_paise, period_key FROM retailer_earnings
+         WHERE purchase_id = ?",
+    )
+    .bind(sale.purchase.purchase_id)
+    .fetch_one(&env.pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        earning,
+        (
+            "commission".to_string(),
+            "owed".to_string(),
+            3_000,
+            month.clone()
+        )
+    );
+    let attributed: Option<i64> =
+        sqlx::query_scalar("SELECT retailer_id FROM purchases WHERE id = ?")
+            .bind(sale.purchase.purchase_id)
+            .fetch_one(&env.pool)
+            .await
+            .unwrap();
+    assert_eq!(attributed, Some(retailer));
+}
+
+#[tokio::test]
+async fn fixed_commission_and_terms_edits_apply_only_to_new_sales() {
+    let env = Env::new().await;
+    let brand = env
+        .brand(
+            "Auric Botanicals",
+            Some(("percent", 500)),
+            Some((600_000, 400_000)),
+            5_000,
+            90,
+        )
+        .await;
+    let other_brand = env
+        .brand(
+            "Pepper Trail",
+            Some(("fixed", 4_000)),
+            Some((600_000, 400_000)),
+            6_000,
+            365,
+        )
+        .await;
+    let customer = env.customer("Aarav Sharma").await;
+    let product = env.product(brand, "Neem Face Wash", 48_000).await;
+    let retailer = env.retailer("Lotus Apothecary", "hello@lotus.test").await;
+
+    retailers::invite_retailer(
+        &env.pool,
+        brand,
+        "hello@lotus.test",
+        &terms("fixed", 2_500, 0, 0),
+        NOW,
+    )
+    .await
+    .unwrap();
+    let link_id = env.link_id(brand, retailer).await;
+
+    let first = retailers::log_sale(
+        &env.pool,
+        &env.cfg,
+        retailer,
+        brand,
+        product,
+        "aarav.sharma@c.test",
+        NOW,
+    )
+    .await
+    .unwrap();
+    assert_eq!(first.commission_paise, 2_500);
+
+    // Another brand cannot edit or even see this link.
+    assert!(!retailers::update_terms(
+        &env.pool,
+        other_brand,
+        link_id,
+        &terms("percent", 500, 0, 0),
+        NOW
+    )
+    .await
+    .unwrap());
+    let mut conn = env.pool.acquire().await.unwrap();
+    assert!(retailers::load_link(&mut conn, other_brand, link_id)
+        .await
+        .unwrap()
+        .is_none());
+    drop(conn);
+    assert!(
+        !retailers::set_paused(&env.pool, other_brand, link_id, true, NOW)
+            .await
+            .unwrap()
+    );
+
+    // Switching to 5% changes the next sale; the earlier fixed earning stays.
+    assert!(retailers::update_terms(
+        &env.pool,
+        brand,
+        link_id,
+        &terms("percent", 500, 0, 0),
+        NOW + 10
+    )
+    .await
+    .unwrap());
+    let second = retailers::log_sale(
+        &env.pool,
+        &env.cfg,
+        retailer,
+        brand,
+        product,
+        "aarav.sharma@c.test",
+        NOW + 20,
+    )
+    .await
+    .unwrap();
+    assert_eq!(second.commission_paise, 2_400);
+
+    let earned: Vec<i64> = sqlx::query_scalar(
+        "SELECT amount_paise FROM retailer_earnings WHERE retailer_id = ? ORDER BY id",
+    )
+    .bind(retailer)
+    .fetch_all(&env.pool)
+    .await
+    .unwrap();
+    assert_eq!(earned, vec![2_500, 2_400]);
+    assert_eq!(env.balance(customer, brand).await, 4_800);
+}
+
+#[tokio::test]
+async fn invited_email_activates_on_registration_and_creates_retailer_session() {
+    let env = Env::new().await;
+    let brand_a = env
+        .brand(
+            "Malt & Moss",
+            Some(("percent", 1000)),
+            Some((600_000, 400_000)),
+            7_500,
+            180,
+        )
+        .await;
+    let brand_b = env
+        .brand(
+            "Pepper Trail",
+            Some(("fixed", 4_000)),
+            Some((600_000, 400_000)),
+            6_000,
+            365,
+        )
+        .await;
+    let email = "shop@harbour.test";
+
+    for (brand, value) in [(brand_a, 300), (brand_b, 250)] {
+        let outcome = retailers::invite_retailer(
+            &env.pool,
+            brand,
+            email,
+            &terms("percent", value, 0, 0),
+            NOW,
+        )
+        .await
+        .unwrap();
+        assert!(!outcome.linked_now);
+    }
+    let pending: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM brand_retailers WHERE invited_email = ? AND status = 'invited' AND retailer_id IS NULL",
+    )
+    .bind(email)
+    .fetch_one(&env.pool)
+    .await
+    .unwrap();
+    assert_eq!(pending, 2);
+
+    // Inviting the same pending email again on one brand is rejected.
+    let dup =
+        retailers::invite_retailer(&env.pool, brand_a, email, &terms("percent", 300, 0, 0), NOW)
+            .await
+            .unwrap_err();
+    assert!(matches!(dup, RetailerError::AlreadyLinked));
+
+    let retailer = env.retailer("Harbour Harvest", email).await;
+    let joined = retailers::activate_pending_invites(
+        &env.pool,
+        retailer,
+        "Harbour Harvest",
+        email,
+        NOW + DAY,
+    )
+    .await
+    .unwrap();
+    assert_eq!(joined.len(), 2);
+    assert!(joined.contains(&"Malt & Moss".to_string()));
+    assert!(joined.contains(&"Pepper Trail".to_string()));
+
+    for brand in [brand_a, brand_b] {
+        let mut conn = env.pool.acquire().await.unwrap();
+        let link = retailers::active_link(&mut conn, brand, retailer)
+            .await
+            .unwrap()
+            .expect("pending invitation should become an active link");
+        assert_eq!(link.status, "active");
+        assert_eq!(link.retailer_id, Some(retailer));
+        assert_eq!(link.linked_at, Some(NOW + DAY));
+    }
+    let notices: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM notifications WHERE kind = 'retailer'")
+            .fetch_one(&env.pool)
+            .await
+            .unwrap();
+    assert_eq!(notices, 4);
+
+    let token = auth::create_session(&env.pool, "retailer", retailer, 30)
+        .await
+        .unwrap();
+    let resolved = auth::resolve_session(&env.pool, &token).await;
+    assert_eq!(resolved, Some(("retailer".to_string(), retailer)));
+    let loaded = auth::load_retailer(&env.pool, retailer).await.unwrap();
+    assert_eq!(loaded.name, "Harbour Harvest");
+    assert_eq!(loaded.email, email);
+}
+
+#[tokio::test]
+async fn paused_unlinked_and_unknown_customer_sales_are_rejected() {
+    let env = Env::new().await;
+    let brand_a = env
+        .brand(
+            "Malt & Moss",
+            Some(("percent", 1000)),
+            Some((600_000, 400_000)),
+            7_500,
+            180,
+        )
+        .await;
+    let brand_b = env
+        .brand(
+            "Aurora Tea",
+            Some(("percent", 500)),
+            Some((600_000, 400_000)),
+            5_000,
+            180,
+        )
+        .await;
+    let customer = env.customer("Meera Nair").await;
+    let product_a = env.product(brand_a, "Monsoon Malabar", 100_000).await;
+    let product_b = env.product(brand_b, "First Flush", 80_000).await;
+    let retailer = env.retailer("The Spice Shelf", "shop@spice.test").await;
+
+    // A brand that has not linked this retailer cannot take attributed sales.
+    let refused = retailers::log_sale(
+        &env.pool,
+        &env.cfg,
+        retailer,
+        brand_b,
+        product_b,
+        "meera.nair@c.test",
+        NOW,
+    )
+    .await
+    .unwrap_err();
+    assert!(matches!(refused, RetailerError::NotLinked));
+    assert_eq!(env.count("purchases").await, 0);
+
+    retailers::invite_retailer(
+        &env.pool,
+        brand_a,
+        "shop@spice.test",
+        &terms("percent", 300, 0, 0),
+        NOW,
+    )
+    .await
+    .unwrap();
+    let link_id = env.link_id(brand_a, retailer).await;
+
+    // Unknown customer email is rejected without writing a purchase.
+    let missing = retailers::log_sale(
+        &env.pool,
+        &env.cfg,
+        retailer,
+        brand_a,
+        product_a,
+        "nobody@example.com",
+        NOW,
+    )
+    .await
+    .unwrap_err();
+    assert!(matches!(missing, RetailerError::CustomerNotFound));
+    assert_eq!(env.count("purchases").await, 0);
+
+    // A product from another brand is refused even on an active link.
+    let wrong_product = retailers::log_sale(
+        &env.pool,
+        &env.cfg,
+        retailer,
+        brand_a,
+        product_b,
+        "meera.nair@c.test",
+        NOW,
+    )
+    .await
+    .unwrap_err();
+    assert!(matches!(
+        wrong_product,
+        RetailerError::Reward(RewardError::ProductNotFound)
+    ));
+    assert_eq!(env.count("purchases").await, 0);
+
+    let first = retailers::log_sale(
+        &env.pool,
+        &env.cfg,
+        retailer,
+        brand_a,
+        product_a,
+        "meera.nair@c.test",
+        NOW,
+    )
+    .await
+    .unwrap();
+    assert_eq!(first.commission_paise, 3_000);
+
+    // Pausing blocks new sales but keeps history intact.
+    assert!(
+        retailers::set_paused(&env.pool, brand_a, link_id, true, NOW + 5)
+            .await
+            .unwrap()
+    );
+    let paused = retailers::log_sale(
+        &env.pool,
+        &env.cfg,
+        retailer,
+        brand_a,
+        product_a,
+        "meera.nair@c.test",
+        NOW + 10,
+    )
+    .await
+    .unwrap_err();
+    assert!(matches!(paused, RetailerError::NotLinked));
+    assert_eq!(env.count("purchases").await, 1);
+    let mut conn = env.pool.acquire().await.unwrap();
+    let link = retailers::load_link(&mut conn, brand_a, link_id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(link.status, "paused");
+    drop(conn);
+
+    assert!(
+        retailers::set_paused(&env.pool, brand_a, link_id, false, NOW + 15)
+            .await
+            .unwrap()
+    );
+    let resumed = retailers::log_sale(
+        &env.pool,
+        &env.cfg,
+        retailer,
+        brand_a,
+        product_a,
+        "meera.nair@c.test",
+        NOW + 20,
+    )
+    .await
+    .unwrap();
+    assert_eq!(resumed.commission_paise, 3_000);
+    assert_eq!(env.count("purchases").await, 2);
+    assert_eq!(env.balance(customer, brand_a).await, 20_000);
+    assert_eq!(env.balance(customer, brand_b).await, 0);
+}
+
+#[tokio::test]
+async fn monthly_bonus_is_earned_once_per_month_and_resets_next_month() {
+    let env = Env::new().await;
+    let brand = env
+        .brand(
+            "Malt & Moss",
+            Some(("percent", 1000)),
+            Some((6_000_000, 4_000_000)),
+            7_500,
+            180,
+        )
+        .await;
+    let customer = env.customer("Meera Nair").await;
+    let product = env.product(brand, "Monsoon Malabar", 60_000).await;
+    let retailer = env
+        .retailer("Greenleaf Grocers", "hello@greenleaf.test")
+        .await;
+    retailers::invite_retailer(
+        &env.pool,
+        brand,
+        "hello@greenleaf.test",
+        &terms("percent", 500, 100_000, 50_000),
+        NOW,
+    )
+    .await
+    .unwrap();
+
+    let sale1 = retailers::log_sale(
+        &env.pool,
+        &env.cfg,
+        retailer,
+        brand,
+        product,
+        "meera.nair@c.test",
+        NOW,
+    )
+    .await
+    .unwrap();
+    assert_eq!(sale1.commission_paise, 3_000);
+    assert_eq!(sale1.bonus_paise, 0);
+    assert_eq!(sale1.month_sales_paise, 60_000);
+
+    let sale2 = retailers::log_sale(
+        &env.pool,
+        &env.cfg,
+        retailer,
+        brand,
+        product,
+        "meera.nair@c.test",
+        NOW + 3_600,
+    )
+    .await
+    .unwrap();
+    assert_eq!(sale2.commission_paise, 3_000);
+    assert_eq!(sale2.bonus_paise, 50_000);
+    assert_eq!(sale2.month_sales_paise, 120_000);
+    assert_eq!(sale2.bonus_threshold_paise, 100_000);
+
+    let sale3 = retailers::log_sale(
+        &env.pool,
+        &env.cfg,
+        retailer,
+        brand,
+        product,
+        "meera.nair@c.test",
+        NOW + 7_200,
+    )
+    .await
+    .unwrap();
+    assert_eq!(sale3.bonus_paise, 0);
+
+    let next_month = NOW + 40 * DAY;
+    assert_ne!(month_key(NOW), month_key(next_month));
+    let sale4 = retailers::log_sale(
+        &env.pool,
+        &env.cfg,
+        retailer,
+        brand,
+        product,
+        "meera.nair@c.test",
+        next_month,
+    )
+    .await
+    .unwrap();
+    assert_eq!(sale4.bonus_paise, 0);
+    let sale5 = retailers::log_sale(
+        &env.pool,
+        &env.cfg,
+        retailer,
+        brand,
+        product,
+        "meera.nair@c.test",
+        next_month + 3_600,
+    )
+    .await
+    .unwrap();
+    assert_eq!(sale5.bonus_paise, 50_000);
+
+    let bonuses: Vec<(String, i64, Option<i64>)> = sqlx::query_as(
+        "SELECT period_key, amount_paise, purchase_id FROM retailer_earnings
+         WHERE retailer_id = ? AND kind = 'bonus' ORDER BY id",
+    )
+    .bind(retailer)
+    .fetch_all(&env.pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        bonuses,
+        vec![
+            (month_key(NOW), 50_000, None),
+            (month_key(next_month), 50_000, None)
+        ]
+    );
+    let commissions: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM retailer_earnings WHERE retailer_id = ? AND kind = 'commission'",
+    )
+    .bind(retailer)
+    .fetch_one(&env.pool)
+    .await
+    .unwrap();
+    assert_eq!(commissions, 5);
+    assert_eq!(env.balance(customer, brand).await, 30_000);
+}
+
+#[tokio::test]
+async fn payout_marks_only_that_brands_owed_earnings_paid_and_cannot_repeat() {
+    let env = Env::new().await;
+    let brand_a = env
+        .brand(
+            "Malt & Moss",
+            Some(("percent", 1000)),
+            Some((600_000, 400_000)),
+            7_500,
+            180,
+        )
+        .await;
+    let brand_b = env
+        .brand(
+            "Pepper Trail",
+            Some(("fixed", 4_000)),
+            Some((600_000, 400_000)),
+            6_000,
+            365,
+        )
+        .await;
+    let customer = env.customer("Meera Nair").await;
+    let product_a = env.product(brand_a, "Monsoon Malabar", 100_000).await;
+    let product_b = env.product(brand_b, "Malabar Pepper", 100_000).await;
+    let retailer = env
+        .retailer("Greenleaf Grocers", "hello@greenleaf.test")
+        .await;
+    let stranger = env.retailer("No Link Shop", "nolink@shop.test").await;
+
+    for (brand, value) in [(brand_a, 300), (brand_b, 300)] {
+        retailers::invite_retailer(
+            &env.pool,
+            brand,
+            "hello@greenleaf.test",
+            &terms("percent", value, 0, 0),
+            NOW,
+        )
+        .await
+        .unwrap();
+    }
+    for ts in [NOW, NOW + 60] {
+        retailers::log_sale(
+            &env.pool,
+            &env.cfg,
+            retailer,
+            brand_a,
+            product_a,
+            "meera.nair@c.test",
+            ts,
+        )
+        .await
+        .unwrap();
+    }
+    retailers::log_sale(
+        &env.pool,
+        &env.cfg,
+        retailer,
+        brand_b,
+        product_b,
+        "meera.nair@c.test",
+        NOW + 120,
+    )
+    .await
+    .unwrap();
+
+    let missing = retailers::record_payout(&env.pool, brand_a, retailer, "   ", "note", NOW + 200)
+        .await
+        .unwrap_err();
+    assert!(matches!(missing, RetailerError::MissingReference));
+    let not_linked =
+        retailers::record_payout(&env.pool, brand_a, stranger, "UTR-1", "note", NOW + 200)
+            .await
+            .unwrap_err();
+    assert!(matches!(not_linked, RetailerError::NotFound));
+
+    let payout = retailers::record_payout(
+        &env.pool,
+        brand_a,
+        retailer,
+        "UTR-123",
+        "August settlement",
+        NOW + 200,
+    )
+    .await
+    .unwrap();
+    assert_eq!(payout.amount_paise, 6_000);
+    assert_eq!(payout.earnings_count, 2);
+    let stored: (i64, i64, i64, String, String, i64) = sqlx::query_as(
+        "SELECT brand_id, retailer_id, amount_paise, reference, note, created_at
+         FROM retailer_payouts WHERE id = ?",
+    )
+    .bind(payout.payout_id)
+    .fetch_one(&env.pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        stored,
+        (
+            brand_a,
+            retailer,
+            6_000,
+            "UTR-123".to_string(),
+            "August settlement".to_string(),
+            NOW + 200
+        )
+    );
+
+    let paid_a: Vec<(String, Option<i64>, Option<i64>)> = sqlx::query_as(
+        "SELECT status, payout_id, paid_at FROM retailer_earnings WHERE brand_id = ? AND retailer_id = ?",
+    )
+    .bind(brand_a)
+    .bind(retailer)
+    .fetch_all(&env.pool)
+    .await
+    .unwrap();
+    assert_eq!(paid_a.len(), 2);
+    for row in paid_a {
+        assert_eq!(row.0, "paid");
+        assert_eq!(row.1, Some(payout.payout_id));
+        assert_eq!(row.2, Some(NOW + 200));
+    }
+    let owed_b: Vec<(String, Option<i64>, Option<i64>)> = sqlx::query_as(
+        "SELECT status, payout_id, paid_at FROM retailer_earnings WHERE brand_id = ? AND retailer_id = ?",
+    )
+    .bind(brand_b)
+    .bind(retailer)
+    .fetch_all(&env.pool)
+    .await
+    .unwrap();
+    assert_eq!(owed_b, vec![("owed".to_string(), None, None)]);
+
+    let again = retailers::record_payout(&env.pool, brand_a, retailer, "UTR-124", "", NOW + 300)
+        .await
+        .unwrap_err();
+    assert!(matches!(again, RetailerError::NothingOwed));
+
+    let payout_b = retailers::record_payout(&env.pool, brand_b, retailer, "UPI-999", "", NOW + 300)
+        .await
+        .unwrap();
+    assert_eq!(payout_b.amount_paise, 3_000);
+    assert_eq!(payout_b.earnings_count, 1);
+
+    // Paying commission never reduces the customer reward budget.
+    let month = month_key(NOW + 120);
+    let mut conn = env.pool.acquire().await.unwrap();
+    let used_a = rewards::brand_month_rewards(&mut conn, brand_a, &month)
+        .await
+        .unwrap();
+    let used_b = rewards::brand_month_rewards(&mut conn, brand_b, &month)
+        .await
+        .unwrap();
+    drop(conn);
+    assert_eq!(used_a, 20_000);
+    assert_eq!(used_b, 4_000);
+    assert_eq!(env.balance(customer, brand_a).await, 20_000);
+    assert_eq!(env.balance(customer, brand_b).await, 4_000);
+}
+
+#[tokio::test]
+async fn skipped_reward_budget_or_customer_cap_still_records_sale_and_commission() {
+    let env = Env::new().await;
+    let low_budget = env
+        .brand(
+            "Malt & Moss",
+            Some(("percent", 1000)),
+            Some((500, 400_000)),
+            7_500,
+            180,
+        )
+        .await;
+    let low_cap = env
+        .brand(
+            "Auric Botanicals",
+            Some(("percent", 1000)),
+            Some((600_000, 500)),
+            5_000,
+            90,
+        )
+        .await;
+    let customer = env.customer("Meera Nair").await;
+    let product_a = env.product(low_budget, "Monsoon Malabar", 100_000).await;
+    let product_b = env.product(low_cap, "Neem Face Wash", 100_000).await;
+    let retailer = env.retailer("Cauvery Naturals", "hello@cauvery.test").await;
+    for brand in [low_budget, low_cap] {
+        retailers::invite_retailer(
+            &env.pool,
+            brand,
+            "hello@cauvery.test",
+            &terms("percent", 300, 0, 0),
+            NOW,
+        )
+        .await
+        .unwrap();
+    }
+
+    let sale_a = retailers::log_sale(
+        &env.pool,
+        &env.cfg,
+        retailer,
+        low_budget,
+        product_a,
+        "meera.nair@c.test",
+        NOW,
+    )
+    .await
+    .unwrap();
+    assert!(matches!(
+        sale_a.purchase.outcome,
+        IssueOutcome::Skipped(SkipReason::BudgetExhausted)
+    ));
+    assert_eq!(sale_a.commission_paise, 3_000);
+
+    let sale_b = retailers::log_sale(
+        &env.pool,
+        &env.cfg,
+        retailer,
+        low_cap,
+        product_b,
+        "meera.nair@c.test",
+        NOW + 5,
+    )
+    .await
+    .unwrap();
+    assert!(matches!(
+        sale_b.purchase.outcome,
+        IssueOutcome::Skipped(SkipReason::CustomerCapReached)
+    ));
+    assert_eq!(sale_b.commission_paise, 3_000);
+
+    // Both purchases are attributed and recorded even though rewards were skipped.
+    let purchased: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM purchases WHERE retailer_id = ? AND customer_id = ?",
+    )
+    .bind(retailer)
+    .bind(customer)
+    .fetch_one(&env.pool)
+    .await
+    .unwrap();
+    assert_eq!(purchased, 2);
+    assert_eq!(env.count("ledger").await, 0);
+    assert_eq!(env.count("platform_fees").await, 0);
+    let owed: (i64, i64) = sqlx::query_as(
+        "SELECT COUNT(*), COALESCE(SUM(amount_paise), 0) FROM retailer_earnings
+         WHERE retailer_id = ? AND status = 'owed'",
+    )
+    .bind(retailer)
+    .fetch_one(&env.pool)
+    .await
+    .unwrap();
+    assert_eq!(owed, (2, 6_000));
+    assert_eq!(env.balance(customer, low_budget).await, 0);
+    assert_eq!(env.balance(customer, low_cap).await, 0);
 }

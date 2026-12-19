@@ -67,6 +67,40 @@
       </div>
     </article>
 
+    <article class="card form-card">
+      <p class="overline">Retailer channel</p>
+      <h2 class="card-title">Retailer programme defaults</h2>
+      <p class="caption">Pre-fills the invite form when you add a retail shop. Each link's terms can be edited separately afterwards.</p>
+      <div class="choice-row">
+        <label class="choice">
+          <input type="radio" name="retailer_commission_kind" value="percent" {% if retailer_percent_selected %}checked{% endif %}>
+          <span class="choice-body"><strong>Percent of sale</strong><span>e.g. 3 → 3% of each attributed sale, paid to the shop</span></span>
+        </label>
+        <label class="choice">
+          <input type="radio" name="retailer_commission_kind" value="fixed" {% if retailer_fixed_selected %}checked{% endif %}>
+          <span class="choice-body"><strong>Fixed per sale</strong><span>e.g. 25 → ₹25 per attributed sale</span></span>
+        </label>
+      </div>
+      <label class="field">
+        <span>Default commission value</span>
+        <div class="affix"><input type="text" name="retailer_value" value="{{ retailer_value }}" inputmode="decimal" required><span class="affix-tag affix-end">% / ₹</span></div>
+        <span class="hint">Percent: enter 3 for 3%. Fixed: enter 25 for ₹25 per sale.</span>
+      </label>
+      <div class="field-pair">
+        <label class="field">
+          <span>Monthly volume bonus threshold</span>
+          <div class="affix"><span class="affix-tag">₹</span><input type="text" name="retailer_bonus_threshold" value="{{ retailer_bonus_threshold }}" inputmode="decimal" placeholder="e.g. 20000.00"></div>
+          <span class="hint">Attributed sales in one calendar month needed to unlock the bonus.</span>
+        </label>
+        <label class="field">
+          <span>Monthly bonus amount</span>
+          <div class="affix"><span class="affix-tag">₹</span><input type="text" name="retailer_bonus_paise" value="{{ retailer_bonus_paise }}" inputmode="decimal" placeholder="e.g. 500.00"></div>
+          <span class="hint">Paid once per month when the threshold is reached.</span>
+        </label>
+      </div>
+      <p class="hint">Leave both bonus fields blank for no monthly bonus, or fill both. Retailer earnings are owed to shops separately and never come from your customer reward budget.</p>
+    </article>
+
     <div><button type="submit" class="btn btn-pine">Save programme</button></div>
   </form>
 
@@ -77,11 +111,15 @@
       <p class="caption">Send purchases server-to-server. Rewards and fees are handled exactly like the dashboard form.</p>
       <p class="code-label">Endpoint</p>
       <pre class="code">POST /api/v1/purchases
-X-Api-Key: {{ api_key }}
+X-Api-Key: &lt;your-api-key&gt;
 Content-Type: application/json
 
 { "customer_email": "meera.nair@example.com", "product_id": 1 }</pre>
-      <p class="hint">Keep this key private. Every brand gets its own.</p>
+      <p class="hint">Active key prefix: <code>{{ api_key_prefix }}</code>. Keys are stored hashed and shown only once when created or rotated. Keep this key private — each brand gets its own. Use <code>POST /api/v1/manufacturer/purchases</code> or the API docs for the full JSON API, including optional post-quantum sealed envelopes.</p>
+      <form method="post" action="/brand/api-key/rotate">
+        <button type="submit" class="btn btn-quiet">Rotate API key</button>
+      </form>
+      <p class="hint">Rotating immediately revokes all previous keys for this brand.</p>
     </article>
 
     <article class="card quiet-card">

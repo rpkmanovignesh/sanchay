@@ -1,14 +1,19 @@
 # Sanchay
 
-**Brand-locked rewards and win-backs for manufacturers.**
+**Brand-locked rewards, win-backs and a retailer channel for manufacturers.**
 
 Sanchay gives a brand a small, sharp desk to run its own rewards programme: issue credits out of a monthly budget you control, keep them locked to your brand, track the platform fee owed on every reward, and let an automatic win-back engine pull quiet customers back with a fixed reward — with a plain-language reason for every flag.
+
+It also runs a **retailer channel**: invite retail shops by email on per-link commission terms (percent or fixed, plus an optional monthly volume bonus), attribute counter sales to a brand product and customer, track commissions owed vs paid, and record payouts with a reference. Brands get a manufacturer JSON API; retailers get their own login desk and JSON API.
 
 Customers get one quiet place to see balances across brands, mobile web and native Android — each brand's credits separate, never pooled, only spendable where they were earned.
 
 - **Backend:** Rust (Axum 0.8), SQLite (SQLite only — no external database server), server-rendered Askama templates, self-hosted Fraunces + Instrument Sans, light theme only.
-- **Brand desk:** professional desktop web dashboard.
+- **Brand desk:** professional desktop web dashboard (overview, purchases, products, win-back, settings, retailers).
+- **Retailer desk:** desktop web dashboard for linked shops (overview, attributed sales, earnings, payouts).
 - **Customer app:** mobile-first web app plus a native Kotlin / Jetpack Compose Android app.
+- **Security:** hashed sessions/API keys, Argon2id, strict CSP/security headers, CSRF origin checks, HTTPS enforcement, rate limiting/lockout, body limits/timeouts, and **hybrid post-quantum sealed envelopes** (`X25519 + ML-KEM-768` + XChaCha20-Poly1305) on the API.
+- **API service:** documented JSON APIs for manufacturers and retailers, plus the existing customer API, in [`docs/API.md`](docs/API.md).
 - **Deployment:** single Docker image / `docker compose`, plus GitHub Actions for backend checks and the Android debug APK.
 
 ---
@@ -31,6 +36,7 @@ Every demo account uses the password **`demo1234`**.
 | Where | URL | Accounts |
 | --- | --- | --- |
 | Brand desk | `/brand/login` | `hello@maltandmoss.in`, `hello@auricbotanicals.in`, `hello@peppertrail.in` |
+| Retailer desk | `/retailer/login` | `hello@greenleafgrocers.in` (featured), `hello@sundaramprovisions.in`, `hello@cauverynaturals.in`, `hello@thespiceshelf.in`, `hello@lotusapothecary.in` |
 | Customer web | `/login` | `meera.nair@example.com` (featured), `aarav.sharma@example.com`, and 48 more at `first.last@example.com` |
 
 **Meera Nair** is the featured customer: a loyal Malt & Moss coffee buyer with credits to spend, lapsing at Auric Botanicals (flagged overdue with a win-back reward waiting), and a regular at Pepper Trail.
@@ -46,7 +52,9 @@ Every demo account uses the password **`demo1234`**.
   | Pepper Trail (spices) | 7.5% of price | ₹25,000 | ₹250 | ₹60 | 365 days |
 
 - **50 customers** across five deterministic buying profiles (loyal, regular, lapsing, new, dormant).
-- **~6 months of history**: ~800 purchases and redemptions flowing through the real reward, budget, fee and ledger code, six monthly budget rows per brand, some credit expiry, and a first win-back run — so the dashboard, wallet and win-back desk look alive on day one.
+- **5 retailers** linked to brands on seeded terms with monthly volume bonuses, attributed sales, commission/bonus earnings and recorded payouts (including a pending invitation for a new shop email).
+- **~6 months of history**: 821 purchases (300 attributed to retailers) and redemptions flowing through the real reward, budget, fee, ledger and retailer-earnings code, six monthly budget rows per brand, some credit expiry, and a first win-back run — so the dashboards, wallet and win-back desk look alive on day one.
+- Seeded API keys are minted and hashed at seed time; the plaintext is not retained. Log in and rotate/create a key to get a fresh secret (see `docs/API.md`).
 
 ---
 
@@ -54,23 +62,34 @@ Every demo account uses the password **`demo1234`**.
 
 ```
 src/
-  main.rs        entry point, daily scheduler (win-back + expiry)
-  lib.rs         AppState + module wiring
-  routes/        brand desk, customer web app, JSON API, shared extractors
+  main.rs        entry point, daily scheduler (win-back + expiry), PQC key init
+  lib.rs         AppState (DB pool, config, rate limiter, PQC key)
+  routes/
+    mod.rs       security headers, CSRF guard, HTTPS redirect, rate limit, extractors
+    brand.rs     brand dashboard (overview, purchases, products, settings, keys)
+    brand_retailers.rs  brand retailer programme screens
+    retailer.rs  retailer dashboard (overview, sell, earnings)
+    customer.rs  customer mobile web app
+    api.rs       existing customer JSON API + /api/v1/purchases
+    api_service.rs  manufacturer & retailer JSON API + PQC envelope middleware
   rewards.rs     reward calculation, budget + cap guardrails, purchase logging, redeem
+  retailers.rs   invitations, terms, attributed sales, commissions, bonuses, payouts
   ledger.rs      append-only credit ledger, balance, platform fee recording
   expiry.rs      FIFO lot expiry sweep
   churn.rs       Features, ChurnModel trait, GapRuleModel (+ unit tests)
   winback.rs     overdue check + automatic win-back issuance
+  auth.rs        Argon2id passwords, hashed sessions/API keys, limiter, validation
+  pqc.rs         hybrid X25519 + ML-KEM-768 + XChaCha20-Poly1305 seal/open
   seed.rs        deterministic demo data
-  auth.rs        Argon2 passwords, sessions, slugs
   cookies.rs     dependency-free cookie + flash helpers
   money.rs       paise <-> rupee parsing/formatting (Indian grouping)
   timeutil.rs    unix-second date helpers
-migrations/      SQLite schema (sqlx embedded migrations)
-templates/       Askama templates — brand desk + mobile web
+migrations/      SQLite schema (0001_init, 0002_retailers, 0003_security)
+templates/       Askama templates — brand desk, retailer desk, mobile web
 static/          app.css, self-hosted fonts, SVG mark/favicon
-tests/           integration tests against a real temporary SQLite database
+docs/API.md      manufacturer, retailer, customer and PQC API reference
+SECURITY.md      security controls, PQC protocol and production checklist
+tests/           integration tests against real temporary SQLite DBs
 android/         native Kotlin + Compose customer app (Gradle project)
 .github/workflows/  backend CI + Android APK build
 Dockerfile, docker-compose.yml
@@ -81,13 +100,33 @@ Dockerfile, docker-compose.yml
 ## Feature checklist
 
 **Brand desk**
-- Email/password accounts, Argon2 hashing, server-side sessions, HttpOnly `SameSite=Lax` cookies, Origin check on state-changing requests.
-- **Overview**: monthly reward budget used/remaining with a progress meter and low-budget warning, rewards issued this month, platform fees owed this month and all-time, latest purchases with reward + fee columns, recent brand notices, a win-back summary and the current rule in plain words.
-- **Purchases**: log a purchase against a customer + product; the reward is computed and issued in the same transaction; every row shows cash amount, any credits applied, reward and fee.
+- Email/password accounts, Argon2id hashing, digest-only server-side sessions, HttpOnly `SameSite=Lax` cookies (Secure over HTTPS), strict Origin/Referer/Sec-Fetch-Site checks on state-changing requests, login lockout and rate limiting.
+- **Overview**: monthly reward budget used/remaining with a progress meter and low-budget warning, rewards issued this month, platform fees owed this month and all-time, retailer channel stats and a retailer column on purchases, latest purchases, recent brand notices, win-back summary and current rule in plain words.
+- **Purchases**: log a purchase against a customer + product; the reward is computed and issued in the same transaction; every row shows cash amount, credits applied, reward, fee and retail channel attribution.
 - **Products**: add products, pause/resume them.
-- **Reward settings**: percent (basis points, accepts `7.5`) or fixed (rupees) rule, monthly budget, per-customer monthly cap, fixed win-back reward, credit expiry days. Shows the brand's API key and a purchase API example.
+- **Retailers**: invite a shop by email with per-link percent-basis-point or fixed-paise commission plus optional monthly volume bonus; edit terms for future sales, pause/resume, inspect sales/earnings, and record payouts with reference + note that settle all owed earnings for that brand+retailer.
+- **Reward settings**: percent (basis points, accepts `7.5`) or fixed (rupees) rule, monthly budget, per-customer monthly cap, fixed win-back reward, credit expiry days, and retailer programme defaults. Shows only the active API key prefix and has a **Rotate API key** button (new key shown once; old keys revoked).
 - **Win-back**: overdue customers with the model's risk score, days since last purchase, usual gap and the plain-English reason; status per customer (sent, or waiting on budget / cap / next run); table of win-back rewards sent; **Run check now** button.
 - New brand sign-up (`/brand/register`) and a 30-day session with logout.
+
+**Retailer desk**
+- Register (`/retailer/register`) or log in (`/retailer/login`); registering with an invited email automatically activates pending brand links. 30-day session, logout, CSRF/rate-limit/lockout protections.
+- **Overview**: total owed vs paid, this month's attributed sales and earnings, linked brand cards with terms, month sales, bonus status and product list.
+- **Sell**: record an attributed sale by picking a linked active brand, one of its active products and an existing customer email. The sale logs a customer purchase and issues commission (and monthly bonus when the volume threshold is reached).
+- **Earnings**: ledger of commission and bonus entries with owed/paid status, payout references and totals.
+
+**Security & cryptography**
+- Passwords: Argon2id with per-password salts; constant-work dummy verify for unknown login emails.
+- Sessions & API keys: only SHA-256 domain-separated digests are stored. API keys are `sk_brand_…` / `sk_ret_…`, listed only by prefix, revocable, and scoped to their principal.
+- Headers on every response: strict CSP, `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, Referrer-Policy, Permissions-Policy, COOP/CORP, `Cache-Control: no-store` (static assets cacheable), HSTS over HTTPS.
+- Transport: HTTPS redirect with `COOKIE_SECURE=true` / `FORCE_HTTPS=true`, Host header validation, 160 KiB body limit, 20-second timeout, per-IP rate buckets, per-account login lockout.
+- Database: SQLite `secure_delete=ON`, WAL, foreign keys, all queries bound; legacy plaintext brand API keys are migrated to hashes on startup and legacy sessions are invalidated.
+- **Post-quantum cryptography:** hybrid `X25519 + ML-KEM-768` KEM (FIPS 203) with `XChaCha20-Poly1305` via `pqc-kem`. Published at `GET /api/v1/security/pqc`; API clients may seal request bodies with `X-Sanchay-PQC: sealed` (AAD binds method + path) and request sealed responses with an ephemeral `X-Sanchay-PQC-Response-Key`. Server key comes from `SANCHAY_PQC_SECRET_KEY` / `PQC_KEY_FILE` or is ephemeral for local dev. See [`docs/API.md`](docs/API.md#post-quantum-transport-envelopes) and [`SECURITY.md`](SECURITY.md).
+
+**Manufacturer & retailer API service**
+- Full JSON APIs documented in [`docs/API.md`](docs/API.md): manufacturer auth/keys/me/overview/products/purchases/retailers/invite/terms/status/payout; retailer auth/keys/me/overview/brands/sales/earnings/payouts.
+- API-key or session bearer auth, strict ownership scoping (brands cannot fetch/modify other brands, retailers only see their own sales/earnings), immediate key revocation.
+- Existing customer Android API and `POST /api/v1/purchases` remain compatible and also accept optional PQC envelopes.
 
 **Customer mobile web**
 - Register / log in.
@@ -160,7 +199,9 @@ The median is used so one unusual gap (a bulk shop, a holiday) does not distort 
 
 ## JSON API (v1)
 
-Base URL `http://localhost:8080`. Requests and responses are JSON. Errors look like `{"error": "code", "message": "..."}`. Customer endpoints take `Authorization: Bearer <token>`; the brand purchase endpoint takes `X-Api-Key`.
+Base URL `http://localhost:8080`. Requests and responses are JSON. Errors look like `{"error": "code", "message": "..."}`. Customer endpoints take `Authorization: Bearer <token>`; brand and retailer APIs take `X-Api-Key: <key>` (or a session bearer token from their JSON login endpoint). Full endpoint tables, scoping rules and the post-quantum envelope wire format are in **[`docs/API.md`](docs/API.md)**.
+
+**Customer + purchase API (compatible with the Android app):**
 
 | Method & path | Auth | Body / notes |
 | --- | --- | --- |
@@ -171,6 +212,12 @@ Base URL `http://localhost:8080`. Requests and responses are JSON. Errors look l
 | `GET /api/v1/brands/{id}` | Bearer | `{brand: {id, name, slug}, balance_paise, products: [{id, name, price_paise}]}` |
 | `POST /api/v1/redeem` | Bearer | `{brand_id, product_id, credits_paise}` → `{purchase_id, product_name, spent_paise, earned_paise, cash_paise, balance_paise, skipped}`; `409 insufficient_balance`, `422 invalid_credits` / `credits_exceed_price`, `404 not_found` |
 | `POST /api/v1/purchases` | `X-Api-Key` | `{customer_email, product_id}` → `201 {purchase_id, reward_paise, fee_paise, skipped}` (skipped is a reason code or null) |
+
+**Manufacturer & retailer API service:**
+
+- Manufacturer: `/api/v1/manufacturer/auth/{register,login}`, `/me`, `/overview`, `/products`, `/products/{id}/toggle`, `/purchases`, `/retailers`, `/retailers/invite`, `/retailers/{id}`, `/retailers/{id}/{terms,status,payout}`, `/keys`, `/keys/{id}/revoke`.
+- Retailer: `/api/v1/retailer/auth/{register,login}`, `/me`, `/overview`, `/brands`, `/sales`, `/earnings`, `/payouts`, `/keys`, `/keys/{id}/revoke`.
+- Post-quantum: `GET /api/v1/security/pqc` publishes the hybrid `X25519 + ML-KEM-768` public key; optional sealed request/response envelopes are described in `docs/API.md`.
 
 ```bash
 # Customer login and wallet
@@ -185,13 +232,16 @@ curl -s -X POST localhost:8080/api/v1/redeem \
   -H "Authorization: Bearer $TOKEN" -H 'content-type: application/json' \
   -d '{"brand_id":2,"product_id":7,"credits_paise":2000}' | jq
 
-# Brand logs a purchase from its POS (API key is on the brand's Reward settings page)
+# Brand logs a purchase from its POS (mint/rotate an API key for the brand first)
 curl -s -X POST localhost:8080/api/v1/purchases \
   -H "X-Api-Key: $BRAND_API_KEY" -H 'content-type: application/json' \
   -d '{"customer_email":"meera.nair@example.com","product_id":1}' | jq
+
+# Post-quantum key bundle (sealed request/response envelope docs in docs/API.md)
+curl -s localhost:8080/api/v1/security/pqc | jq '{algorithm, aead, key_id}
 ```
 
-`GET /healthz` returns `ok` for load balancers and container health checks.
+`GET /healthz` returns `ok` for load balancers and container health checks. `GET /.well-known/security.txt` points at the private disclosure channel in `SECURITY.md`.
 
 ---
 
@@ -201,8 +251,9 @@ curl -s -X POST localhost:8080/api/v1/purchases \
 cargo test
 ```
 
-- Unit tests in `src/churn.rs` (median gap, minimum history, margin boundary) and `src/money.rs` (paise/rupee parsing, Indian grouping, fees).
-- `tests/integration.rs` runs against a fresh temporary SQLite database with all migrations and covers: reward + fee + balance + expiry, brand locking and redemption validation, budget exhaustion (purchase still logged, no reward/fee, resumes after budget raise), per-customer monthly cap and reset next month, win-back dedupe within a period and re-reward in a new period, budget-blocked win-back retried later, FIFO expiry with partial spends and idempotency, and swapping in a custom `ChurnModel`.
+- Unit tests in `src/churn.rs` (median gap, minimum history, margin boundary), `src/money.rs` (paise/rupee parsing, Indian grouping, fees), `src/retailers.rs` (commission/bonus math and terms validation) and `src/pqc.rs` (hybrid envelope round-trip, AAD/context tampering, key persistence and ephemeral response sealing).
+- `tests/integration.rs` runs against fresh temporary SQLite databases with all migrations and covers: reward + fee + balance + expiry, brand locking and redemption validation, budget exhaustion, per-customer monthly cap and reset, win-back dedupe/reward cycles, budget-blocked win-back retry, FIFO expiry with partial spends and idempotency, custom `ChurnModel`, retailer invitations/activation, percent & fixed commissions, terms edits, paused/unlinked sales, monthly volume bonus, payouts, and skipped-reward attribution.
+- `tests/security_api.rs` exercises the real Axum router: security headers/HSTS, CSRF origin/rejection, oversized-body limit, login lockout and validation, hashed API keys & sessions at rest, PQC public key publication and sealed request/response round-trip (plus replay/response-key failures), and the full manufacturer→invite→retailer registration→sale→commission→payout flow with cross-principal scoping checks.
 
 CI (`.github/workflows/ci.yml`) runs `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings` and `cargo test --all` on every push and pull request.
 
@@ -226,10 +277,12 @@ docker run -d --name sanchay -p 8080:8080 -v sanchay-data:/data \
 ```
 
 Production notes:
-- Put Sanchay behind a TLS-terminating reverse proxy (Caddy, nginx, a load balancer) and set `COOKIE_SECURE=true`.
-- The SQLite database, WAL and SHM files live in the `/data` volume; back up that volume (or use `sqlite3 sanchay.db ".backup ..."`). The app uses a single SQLite connection, which is the right fit for one container with a modest write load.
+- Put Sanchay behind a TLS-terminating reverse proxy (Caddy, nginx, a load balancer), set `COOKIE_SECURE=true` and `FORCE_HTTPS=true`, and never expose the container port directly to the internet. HSTS is emitted on HTTPS requests or when `COOKIE_SECURE=true`.
+- The SQLite database, WAL and SHM files live in the `/data` volume; back up that volume (or use `sqlite3 sanchay.db ".backup ..."`). The app uses a single SQLite connection, which is the right fit for one container with a modest write load. Ephemeral filesystems (for example serverless containers) lose data between instances — use persistent storage for production.
+- The Docker image sets `PQC_KEY_FILE=/data/pqc.key`, so the hybrid post-quantum key is generated once on the volume (mode `0600`) and survives restarts. For multi-replica/serverless deployments set a stable 96-byte hex `SANCHAY_PQC_SECRET_KEY` in your secret manager instead.
 - Set `SEED_ON_EMPTY=false` for a clean production database.
 - Configure `PLATFORM_FEE_BPS` and `CHURN_MARGIN_PCT` as needed.
+- Review [`SECURITY.md`](SECURITY.md) for the full deployment checklist and the honest limits of any web security guarantee.
 
 ### Configuration
 
@@ -240,7 +293,10 @@ Production notes:
 | `PLATFORM_FEE_BPS` | `1000` | Platform fee on each reward, in basis points |
 | `CHURN_MARGIN_PCT` | `25` | Overdue margin over the median purchase gap |
 | `SESSION_DAYS` | `30` | Login session lifetime |
-| `COOKIE_SECURE` | `false` | Add `Secure` to cookies when served over HTTPS |
+| `COOKIE_SECURE` | `false` | Add `Secure` to cookies and enable HSTS/HTTPS redirect assumptions |
+| `FORCE_HTTPS` | `false` | Redirect plaintext requests (`X-Forwarded-Proto: http`) to HTTPS |
+| `SANCHAY_PQC_SECRET_KEY` | unset (ephemeral) | 96-byte hybrid PQC secret key as 192 hex chars for stable sealed-envelope decryption |
+| `PQC_KEY_FILE` | unset | Persist an auto-generated PQC key to this `0600` file instead of env; Docker uses `/data/pqc.key` |
 | `SEED_ON_EMPTY` | `true` | Seed demo data when the database has no brands |
 
 ---

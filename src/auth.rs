@@ -1,17 +1,31 @@
+use std::collections::HashMap;
+use std::sync::{Mutex, OnceLock};
+
 use argon2::password_hash::{
-    rand_core::OsRng, PasswordHash, PasswordHasher, PasswordVerifier, SaltString,
+    rand_core::OsRng as PasswordOsRng, PasswordHash, PasswordHasher, PasswordVerifier, SaltString,
 };
-use argon2::Argon2;
+use argon2::{Algorithm, Argon2, Params, Version};
 use rand::distributions::Alphanumeric;
+use rand::rngs::OsRng;
 use rand::Rng;
+use sha2::{Digest, Sha256};
 use sqlx::SqlitePool;
 
 use crate::models::{Brand, Customer};
 use crate::timeutil::{now_ts, DAY};
 
+/// OWASP-recommended Argon2id parameters (19 MiB, 2 iterations, 1 lane).
+fn argon2() -> Argon2<'static> {
+    Argon2::new(
+        Algorithm::Argon2id,
+        Version::V0x13,
+        Params::new(19_456, 2, 1, None).expect("valid Argon2 parameters"),
+    )
+}
+
 pub fn hash_password(password: &str) -> anyhow::Result<String> {
-    let salt = SaltString::generate(&mut OsRng);
-    let hash = Argon2::default()
+    let salt = SaltString::generate(&mut PasswordOsRng);
+    let hash = argon2()
         .hash_password(password.as_bytes(), &salt)
         .map_err(|e| anyhow::anyhow!("password hashing failed: {e}"))?;
     Ok(hash.to_string())
@@ -19,15 +33,28 @@ pub fn hash_password(password: &str) -> anyhow::Result<String> {
 
 pub fn verify_password(password: &str, hash: &str) -> bool {
     match PasswordHash::new(hash) {
-        Ok(parsed) => Argon2::default()
+        Ok(parsed) => argon2()
             .verify_password(password.as_bytes(), &parsed)
             .is_ok(),
         Err(_) => false,
     }
 }
 
+/// Constant-work verification used when an account does not exist, so login
+/// timing does not reveal which emails are registered.
+pub fn verify_dummy_password(password: &str) {
+    static DUMMY_HASH: OnceLock<String> = OnceLock::new();
+    let hash = DUMMY_HASH.get_or_init(|| {
+        hash_password("sanchay-dummy-password-for-timing-equalisation")
+            .unwrap_or_else(|_| "$argon2id$v=19$m=19456,t=2,p=1$c2FsdHNhbHRzYWx0$0000000000000000000000000000000000000000000".to_string())
+    });
+    let _ = verify_password(password, hash);
+}
+
+/// Cryptographically secure random token with an optional prefix.
 pub fn random_token(prefix: &str, len: usize) -> String {
-    let body: String = rand::thread_rng()
+    let rng = OsRng;
+    let body: String = rng
         .sample_iter(&Alphanumeric)
         .take(len)
         .map(char::from)
@@ -35,19 +62,47 @@ pub fn random_token(prefix: &str, len: usize) -> String {
     format!("{prefix}{body}")
 }
 
+/// Lowercase hex SHA-256 digest.
+pub fn sha256_hex(input: &[u8]) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(input);
+    hex::encode(hasher.finalize())
+}
+
+fn hash_session_token(raw: &str) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(b"sanchay-session-token-v1\0");
+    hasher.update(raw.as_bytes());
+    hex::encode(hasher.finalize())
+}
+
+/// API keys are hashed before storage; only high-entropy random keys are used.
+pub fn hash_api_key(raw: &str) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(b"sanchay-api-key-v1\0");
+    hasher.update(raw.as_bytes());
+    hex::encode(hasher.finalize())
+}
+
+/// Store only a SHA-256 digest of the session token in SQLite.
 pub async fn create_session(
     pool: &SqlitePool,
     kind: &str,
     user_id: i64,
     days: i64,
 ) -> sqlx::Result<String> {
-    let token = random_token("s_", 48);
+    let token = random_token("s_", 64);
+    let token_hash = hash_session_token(&token);
     let now = now_ts();
+    let _ = sqlx::query("DELETE FROM sessions WHERE expires_at <= ?")
+        .bind(now)
+        .execute(pool)
+        .await;
     sqlx::query(
         "INSERT INTO sessions (token, user_kind, user_id, created_at, expires_at)
          VALUES (?, ?, ?, ?, ?)",
     )
-    .bind(&token)
+    .bind(&token_hash)
     .bind(kind)
     .bind(user_id)
     .bind(now)
@@ -58,10 +113,11 @@ pub async fn create_session(
 }
 
 pub async fn resolve_session(pool: &SqlitePool, token: &str) -> Option<(String, i64)> {
+    let token_hash = hash_session_token(token);
     sqlx::query_as::<_, (String, i64)>(
         "SELECT user_kind, user_id FROM sessions WHERE token = ? AND expires_at > ?",
     )
-    .bind(token)
+    .bind(token_hash)
     .bind(now_ts())
     .fetch_optional(pool)
     .await
@@ -70,16 +126,306 @@ pub async fn resolve_session(pool: &SqlitePool, token: &str) -> Option<(String, 
 }
 
 pub async fn delete_session(pool: &SqlitePool, token: &str) {
+    let token_hash = hash_session_token(token);
     let _ = sqlx::query("DELETE FROM sessions WHERE token = ?")
-        .bind(token)
+        .bind(token_hash)
         .execute(pool)
         .await;
 }
 
+/// A newly minted API key. The plaintext is returned once and never stored.
+#[derive(Debug, Clone)]
+pub struct CreatedApiKey {
+    pub id: i64,
+    pub key: String,
+    pub prefix: String,
+}
+
+pub fn api_key_kind_prefix(kind: &str) -> &'static str {
+    match kind {
+        "brand" => "sk_brand_",
+        "retailer" => "sk_ret_",
+        _ => "sk_",
+    }
+}
+
+pub fn key_display_prefix(raw: &str) -> String {
+    let start: String = raw.chars().take(14).collect();
+    let end: String = raw
+        .chars()
+        .rev()
+        .take(4)
+        .collect::<Vec<_>>()
+        .into_iter()
+        .rev()
+        .collect();
+    format!("{start}…{end}")
+}
+
+/// Create and record an API key for a brand or retailer principal.
+pub async fn create_api_key(
+    pool: &SqlitePool,
+    kind: &str,
+    principal_id: i64,
+    label: &str,
+) -> sqlx::Result<CreatedApiKey> {
+    let key = random_token(api_key_kind_prefix(kind), 48);
+    let hash = hash_api_key(&key);
+    let prefix = key_display_prefix(&key);
+    let id: i64 = sqlx::query_scalar(
+        "INSERT INTO api_keys (principal_kind, principal_id, label, key_prefix, key_hash, created_at)
+         VALUES (?, ?, ?, ?, ?, ?) RETURNING id",
+    )
+    .bind(kind)
+    .bind(principal_id)
+    .bind(label.chars().take(60).collect::<String>())
+    .bind(&prefix)
+    .bind(&hash)
+    .bind(now_ts())
+    .fetch_one(pool)
+    .await?;
+    Ok(CreatedApiKey { id, key, prefix })
+}
+
+/// Create an API key inside an existing transaction (used by brand sign-up).
+pub async fn create_api_key_tx(
+    conn: &mut sqlx::SqliteConnection,
+    kind: &str,
+    principal_id: i64,
+    label: &str,
+) -> sqlx::Result<CreatedApiKey> {
+    let key = random_token(api_key_kind_prefix(kind), 48);
+    let hash = hash_api_key(&key);
+    let prefix = key_display_prefix(&key);
+    let id: i64 = sqlx::query_scalar(
+        "INSERT INTO api_keys (principal_kind, principal_id, label, key_prefix, key_hash, created_at)
+         VALUES (?, ?, ?, ?, ?, ?) RETURNING id",
+    )
+    .bind(kind)
+    .bind(principal_id)
+    .bind(label.chars().take(60).collect::<String>())
+    .bind(&prefix)
+    .bind(&hash)
+    .bind(now_ts())
+    .fetch_one(&mut *conn)
+    .await?;
+    Ok(CreatedApiKey { id, key, prefix })
+}
+
+/// Resolve a presented API key. Updates `last_used_at` on success.
+pub async fn authenticate_api_key(
+    pool: &SqlitePool,
+    raw: &str,
+    expected_kind: Option<&str>,
+) -> Option<(String, i64, i64)> {
+    let raw = raw.trim();
+    if raw.is_empty() || raw.len() > 256 {
+        return None;
+    }
+    let hash = hash_api_key(raw);
+    let row: Option<(i64, String, i64)> = sqlx::query_as(
+        "SELECT id, principal_kind, principal_id FROM api_keys
+         WHERE key_hash = ? AND revoked_at IS NULL",
+    )
+    .bind(&hash)
+    .fetch_optional(pool)
+    .await
+    .ok()
+    .flatten();
+    if let Some((id, kind, principal_id)) = row {
+        if let Some(expected) = expected_kind {
+            if kind != expected {
+                return None;
+            }
+        }
+        let _ = sqlx::query("UPDATE api_keys SET last_used_at = ? WHERE id = ?")
+            .bind(now_ts())
+            .bind(id)
+            .execute(pool)
+            .await;
+        return Some((kind, principal_id, id));
+    }
+    // Compatibility path for legacy databases/tests that inserted a plaintext
+    // brands.api_key directly. The value is migrated lazily to a hash on first
+    // use unless the migration hook already converted it.
+    if expected_kind.is_none() || expected_kind == Some("brand") {
+        let legacy: Option<i64> = sqlx::query_scalar(
+            "SELECT id FROM brands WHERE api_key = ? AND api_key NOT LIKE 'hashed:%'",
+        )
+        .bind(raw)
+        .fetch_optional(pool)
+        .await
+        .ok()
+        .flatten();
+        if let Some(brand_id) = legacy {
+            let _ = sqlx::query("UPDATE brands SET api_key = ? WHERE id = ?")
+                .bind(format!("hashed:{hash}"))
+                .bind(brand_id)
+                .execute(pool)
+                .await;
+            let _ = sqlx::query(
+                "INSERT OR IGNORE INTO api_keys (principal_kind, principal_id, label, key_prefix, key_hash, created_at)
+                 VALUES ('brand', ?, 'legacy', ?, ?, ?)",
+            )
+            .bind(brand_id)
+            .bind(key_display_prefix(raw))
+            .bind(&hash)
+            .bind(now_ts())
+            .execute(pool)
+            .await;
+            let id: Option<i64> = sqlx::query_scalar("SELECT id FROM api_keys WHERE key_hash = ?")
+                .bind(&hash)
+                .fetch_optional(pool)
+                .await
+                .ok()
+                .flatten();
+            return id.map(|id| ("brand".to_string(), brand_id, id));
+        }
+    }
+    None
+}
+
+/// Convert plaintext legacy `brands.api_key` values into hashed API key rows.
+/// Called once after migrations on startup. Idempotent.
+pub async fn migrate_legacy_api_keys(pool: &SqlitePool) -> sqlx::Result<()> {
+    let rows: Vec<(i64, String)> = sqlx::query_as(
+        "SELECT id, api_key FROM brands WHERE api_key NOT LIKE 'hashed:%' AND api_key != ''",
+    )
+    .fetch_all(pool)
+    .await?;
+    for (brand_id, raw) in rows {
+        let hash = hash_api_key(&raw);
+        sqlx::query(
+            "INSERT OR IGNORE INTO api_keys (principal_kind, principal_id, label, key_prefix, key_hash, created_at)
+             VALUES ('brand', ?, 'legacy', ?, ?, ?)",
+        )
+        .bind(brand_id)
+        .bind(key_display_prefix(&raw))
+        .bind(&hash)
+        .bind(now_ts())
+        .execute(pool)
+        .await?;
+        sqlx::query("UPDATE brands SET api_key = ? WHERE id = ?")
+            .bind(format!("hashed:{hash}"))
+            .bind(brand_id)
+            .execute(pool)
+            .await?;
+    }
+    Ok(())
+}
+
+pub async fn revoke_api_key(
+    pool: &SqlitePool,
+    kind: &str,
+    principal_id: i64,
+    key_id: i64,
+) -> sqlx::Result<bool> {
+    let res = sqlx::query(
+        "UPDATE api_keys SET revoked_at = ? WHERE id = ? AND principal_kind = ? AND principal_id = ? AND revoked_at IS NULL",
+    )
+    .bind(now_ts())
+    .bind(key_id)
+    .bind(kind)
+    .bind(principal_id)
+    .execute(pool)
+    .await?;
+    Ok(res.rows_affected() > 0)
+}
+
+/// Simple in-memory sliding-window limiter for login and API abuse control.
+#[derive(Default)]
+pub struct LoginLimiter {
+    attempts: Mutex<HashMap<String, Attempt>>,
+}
+
+#[derive(Clone, Copy)]
+struct Attempt {
+    hits: u32,
+    reset_at: i64,
+}
+
+impl LoginLimiter {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<String, Attempt>> {
+        self.attempts
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    /// Record a hit for `key`. Returns `Err(retry_after_secs)` when the limit
+    /// is already reached; the attempt is not counted in that case.
+    pub fn hit(&self, key: &str, limit: u32, window_secs: i64) -> Result<(), i64> {
+        let now = now_ts();
+        let mut map = self.lock();
+        if map.len() > 10_000 {
+            map.retain(|_, v| v.reset_at > now);
+        }
+        let entry = map.entry(key.to_string()).or_insert(Attempt {
+            hits: 0,
+            reset_at: now + window_secs,
+        });
+        if entry.reset_at <= now {
+            entry.hits = 0;
+            entry.reset_at = now + window_secs;
+        }
+        if entry.hits >= limit {
+            return Err((entry.reset_at - now).max(1));
+        }
+        entry.hits += 1;
+        Ok(())
+    }
+
+    /// Check whether a bucket is currently blocked without consuming a hit.
+    pub fn retry_after(&self, key: &str) -> Option<i64> {
+        let now = now_ts();
+        let map = self.lock();
+        map.get(key).and_then(|entry| {
+            if entry.reset_at > now && entry.hits > 0 {
+                Some((entry.reset_at - now).max(1))
+            } else {
+                None
+            }
+        })
+    }
+
+    pub fn clear(&self, key: &str) {
+        self.lock().remove(key);
+    }
+}
+
+/// Validate registration passwords. Returns a user-facing problem when weak.
+pub fn password_problem(password: &str) -> Option<&'static str> {
+    if password.len() < 8 {
+        Some("Password must be at least 8 characters.")
+    } else if password.len() > 128 {
+        Some("Password must be at most 128 characters.")
+    } else if password.trim().is_empty() {
+        Some("Password cannot be only spaces.")
+    } else {
+        None
+    }
+}
+
 pub async fn load_brand(pool: &SqlitePool, id: i64) -> Option<Brand> {
     sqlx::query_as::<_, Brand>(
-        "SELECT id, name, slug, email, password_hash, api_key, winback_paise, credit_expiry_days, created_at
+        "SELECT id, name, slug, email, password_hash, api_key, winback_paise, credit_expiry_days,
+                retailer_commission_kind, retailer_commission_value, retailer_bonus_threshold_paise,
+                retailer_bonus_paise, created_at
          FROM brands WHERE id = ?",
+    )
+    .bind(id)
+    .fetch_optional(pool)
+    .await
+    .ok()
+    .flatten()
+}
+
+pub async fn load_retailer(pool: &SqlitePool, id: i64) -> Option<crate::models::Retailer> {
+    sqlx::query_as::<_, crate::models::Retailer>(
+        "SELECT id, name, email, phone, city, password_hash, created_at FROM retailers WHERE id = ?",
     )
     .bind(id)
     .fetch_optional(pool)
@@ -116,22 +462,57 @@ pub fn slugify(name: &str) -> String {
     if trimmed.is_empty() {
         "brand".to_string()
     } else {
-        trimmed
+        trimmed.chars().take(80).collect()
     }
 }
 
-/// Basic email shape check — good enough for an MVP sign-up form.
+/// Strict email shape check: single `@`, bounded lengths, safe local/domain
+/// characters, no whitespace or control characters.
 pub fn valid_email(email: &str) -> bool {
-    let mut parts = email.split('@');
-    match (parts.next(), parts.next(), parts.next()) {
-        (Some(user), Some(domain), None) => {
-            !user.is_empty()
-                && domain.contains('.')
-                && !domain.starts_with('.')
-                && !domain.ends_with('.')
-        }
-        _ => false,
+    if email.is_empty() || email.len() > 254 || !email.is_ascii() {
+        return false;
     }
+    if email.bytes().any(|b| {
+        b.is_ascii_control() || b == b' ' || b == b'<' || b == b'>' || b == b'"' || b == b'\\'
+    }) {
+        return false;
+    }
+    let mut parts = email.split('@');
+    let (Some(local), Some(domain), None) = (parts.next(), parts.next(), parts.next()) else {
+        return false;
+    };
+    if local.is_empty()
+        || local.len() > 64
+        || local.starts_with('.')
+        || local.ends_with('.')
+        || local.contains("..")
+    {
+        return false;
+    }
+    if !local
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'%' | b'+' | b'-'))
+    {
+        return false;
+    }
+    if domain.len() < 3 || domain.contains("..") || !domain.contains('.') {
+        return false;
+    }
+    let labels: Vec<&str> = domain.split('.').collect();
+    if labels.iter().any(|label| {
+        label.is_empty()
+            || label.len() > 63
+            || label.starts_with('-')
+            || label.ends_with('-')
+            || !label
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+    }) {
+        return false;
+    }
+    labels
+        .last()
+        .is_some_and(|tld| tld.len() >= 2 && tld.bytes().all(|b| b.is_ascii_alphabetic()))
 }
 
 pub fn first_name(full: &str) -> String {
