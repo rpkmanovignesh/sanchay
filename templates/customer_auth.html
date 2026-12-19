@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#FAF7F1">
+  <title>{% if is_login %}Log in{% else %}Create an account{% endif %} · Sanchay</title>
+  <link rel="icon" type="image/svg+xml" href="/static/favicon.svg">
+  <link rel="stylesheet" href="/static/app.css">
+</head>
+<body class="m-body m-auth-body">
+<main class="m-auth">
+  <div class="m-auth-brand">
+    <svg class="mark mark-lg" viewBox="0 0 32 32" width="44" height="44" aria-hidden="true"><circle class="mark-ring" cx="12.5" cy="16" r="9"/><circle class="mark-dot" cx="19.5" cy="16" r="9"/></svg>
+    <span class="wordmark-text wordmark-xl">Sanchay</span>
+  </div>
+  <p class="overline">One wallet, many brands</p>
+  <h1 class="display-sm">{% if is_login %}Welcome<br><em>back.</em>{% else %}Start <em>collecting.</em>{% endif %}</h1>
+  <p class="lede">Credits you earn with each brand stay with that brand — separate balances, one quiet place to see them all.</p>
+
+  {% if has_flash %}<div class="flash flash-m" role="status"><span class="flash-mark">✓</span><span>{{ flash }}</span></div>{% endif %}
+  {% if has_error %}<div class="alert" role="alert">{{ error }}</div>{% endif %}
+
+  <div class="m-card">
+    {% if is_login %}
+    <form method="post" action="/login" class="form">
+      <label class="field"><span>Email</span><input class="input" type="email" name="email" value="{{ email_value }}" placeholder="you@example.com" required autocomplete="email"></label>
+      <label class="field"><span>Password</span><input class="input" type="password" name="password" required autocomplete="current-password"></label>
+      <button class="btn btn-pine btn-block" type="submit">Log in</button>
+    </form>
+    <p class="auth-switch">New here? <a class="text-link" href="/register">Create an account</a></p>
+    {% else %}
+    <form method="post" action="/register" class="form">
+      <label class="field"><span>Your name</span><input class="input" type="text" name="name" value="{{ name_value }}" placeholder="Meera Nair" required maxlength="80" autocomplete="name"></label>
+      <label class="field"><span>Email</span><input class="input" type="email" name="email" value="{{ email_value }}" placeholder="you@example.com" required autocomplete="email"></label>
+      <label class="field"><span>Password</span><input class="input" type="password" name="password" placeholder="At least 8 characters" required minlength="8" autocomplete="new-password"></label>
+      <button class="btn btn-pine btn-block" type="submit">Create account</button>
+    </form>
+    <p class="auth-switch">Already collecting? <a class="text-link" href="/login">Log in</a></p>
+    {% endif %}
+  </div>
+
+  <div class="demo-note demo-note-m"><span class="dot dot-marigold"></span><span>Try the demo: <code>meera@example.com</code> · <code>demo1234</code></span></div>
+  <p class="m-auth-brandlink">Run a brand? <a class="text-link" href="/brand/login">Open the brand desk →</a></p>
+</main>
+</body>
+</html>

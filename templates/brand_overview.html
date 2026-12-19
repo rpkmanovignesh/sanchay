@@ -1,0 +1,120 @@
+{% extends "brand_base.html" %}
+{% block title %}Overview{% endblock %}
+{% block content %}
+<header class="page-head">
+  <div>
+    <p class="overline">{{ month_label }} · Rewards programme</p>
+    <h1 class="display">Reward <em>pulse</em></h1>
+    <p class="lede">What your programme issued this month, what it owes, and who is drifting away.</p>
+  </div>
+</header>
+
+<section class="kpi-grid">
+  <article class="card budget-card">
+    <div class="card-top">
+      <div>
+        <p class="overline">Reward budget · {{ month_label }}</p>
+        {% if budget_set %}
+        <div class="big-number">{{ remaining }}<span class="big-unit">left of {{ budget }}</span></div>
+        {% else %}
+        <div class="big-number">Not set<span class="big-unit">yet</span></div>
+        {% endif %}
+      </div>
+      <div class="budget-side">
+        <p class="mini-stat"><span>Issued</span><strong>{{ issued }}</strong></p>
+        <p class="mini-stat"><span>Per-customer cap</span><strong>{{ cap }}</strong></p>
+      </div>
+    </div>
+    {% if budget_set %}
+    <div class="meter{% if low_budget %} meter-low{% endif %}" role="img" aria-label="{{ used_pct }} percent of the monthly budget used"><span style="width: {{ used_pct }}%"></span></div>
+    <p class="caption">{{ used_pct }}% of the monthly budget used{% if low_budget %} — running low{% endif %}. Rewards pause automatically once the budget is spent.</p>
+    {% else %}
+    <p class="caption">Set your monthly budget and per-customer cap to switch rewards on. <a class="text-link" href="/brand/settings">Open reward settings →</a></p>
+    {% endif %}
+  </article>
+
+  <article class="card fee-card">
+    <p class="overline">Platform fees owed</p>
+    <div class="big-number">{{ fees_month }}</div>
+    <p class="caption">This month · service fee on {{ fees_month_count }} reward{% if fees_month_count != 1 %}s{% endif %} issued. Billed separately by Sanchay — never taken from your reward budget.</p>
+    <div class="fee-foot"><span>All-time fees</span><strong>{{ fees_total }}</strong></div>
+  </article>
+</section>
+
+<section class="split">
+  <article class="card table-card">
+    <div class="card-head">
+      <div>
+        <p class="overline">Latest activity</p>
+        <h2 class="card-title">Recent purchases</h2>
+      </div>
+      <a class="text-link" href="/brand/purchases">Log a purchase →</a>
+    </div>
+    {% if has_purchases %}
+    <div class="table-scroll">
+      <table class="ledger">
+        <thead>
+          <tr><th>When</th><th>Customer</th><th>Product</th><th class="num">Amount</th><th class="num">Reward</th><th class="num">Fee</th></tr>
+        </thead>
+        <tbody>
+          {% for p in purchases %}
+          <tr>
+            <td class="muted nowrap">{{ p.when }}</td>
+            <td><strong>{{ p.customer }}</strong></td>
+            <td>{{ p.product }}</td>
+            <td class="num">{{ p.amount }}{% if p.has_note %}<span class="sub">{{ p.note }}</span>{% endif %}</td>
+            <td class="num">{% if p.has_reward %}<span class="credit">{{ p.reward }}</span>{% else %}<span class="dash">—</span>{% endif %}</td>
+            <td class="num muted">{% if p.has_fee %}{{ p.fee }}{% else %}<span class="dash">—</span>{% endif %}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% else %}
+    <p class="empty">No purchases yet. Log the first one and your reward rule takes it from there.</p>
+    {% endif %}
+  </article>
+
+  <div class="stack">
+    <article class="card">
+      <p class="overline">Win-back engine</p>
+      <h2 class="card-title">{{ due_flags }} flagged as overdue</h2>
+      <p class="caption">The engine checks daily and sends your fixed win-back reward automatically when budget and caps allow.</p>
+      <div class="card-actions"><a class="btn btn-pine btn-sm" href="/brand/winback">Open win-back desk</a></div>
+    </article>
+
+    <article class="card">
+      <div class="card-head">
+        <div>
+          <p class="overline">Inbox</p>
+          <h2 class="card-title">Brand notices</h2>
+        </div>
+      </div>
+      {% if has_notifications %}
+      <ul class="notice-list">
+        {% for n in notifications %}
+        <li>
+          <span class="stamp">Win-back</span>
+          <p>{{ n.text }}</p>
+          <span class="notice-when">{{ n.when }}</span>
+        </li>
+        {% endfor %}
+      </ul>
+      {% else %}
+      <p class="empty">No notices yet. When the engine sends a win-back reward, it shows up here.</p>
+      {% endif %}
+    </article>
+
+    <article class="card rule-card">
+      <p class="overline">Current reward rule</p>
+      <h2 class="rule-line">{{ rule_line }}</h2>
+      <dl class="facts">
+        <div><dt>Customers</dt><dd>{{ customer_count }}</dd></div>
+        <div><dt>Rewards this month</dt><dd>{{ rewards_month_sum }}</dd></div>
+        <div><dt>Rewards issued</dt><dd>{{ rewards_month_count }}</dd></div>
+      </dl>
+      <a class="text-link" href="/brand/settings">Edit rules →</a>
+    </article>
+  </div>
+</section>
+{% endblock %}

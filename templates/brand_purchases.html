@@ -1,0 +1,90 @@
+{% extends "brand_base.html" %}
+{% block title %}Purchases{% endblock %}
+{% block content %}
+<header class="page-head">
+  <div>
+    <p class="overline">The ledger</p>
+    <h1 class="display">Purchases &amp; <em>rewards</em></h1>
+    <p class="lede">Log a purchase from the counter or the API — the reward rule, budget and caps apply automatically, and every reward records its platform fee.</p>
+  </div>
+</header>
+
+<section class="form-grid">
+  <div class="stack">
+    <article class="card table-card">
+      <div class="card-head">
+        <div>
+          <p class="overline">Newest first</p>
+          <h2 class="card-title">Recent purchases</h2>
+        </div>
+        <span class="muted small">last 40</span>
+      </div>
+      {% if has_purchases %}
+      <div class="table-scroll">
+        <table class="ledger">
+          <thead>
+            <tr><th>When</th><th>Customer</th><th>Product</th><th class="num">Amount</th><th class="num">Reward</th><th class="num">Fee</th></tr>
+          </thead>
+          <tbody>
+            {% for p in purchases %}
+            <tr>
+              <td class="muted nowrap">{{ p.when }}</td>
+              <td><strong>{{ p.customer }}</strong></td>
+              <td>{{ p.product }}</td>
+              <td class="num">{{ p.amount }}{% if p.has_note %}<span class="sub">{{ p.note }}</span>{% endif %}</td>
+              <td class="num">{% if p.has_reward %}<span class="credit">{{ p.reward }}</span>{% else %}<span class="dash">—</span>{% endif %}</td>
+              <td class="num muted">{% if p.has_fee %}{{ p.fee }}{% else %}<span class="dash">—</span>{% endif %}</td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      {% else %}
+      <p class="empty">Nothing here yet. Log the first purchase from the form beside this table.</p>
+      {% endif %}
+    </article>
+  </div>
+
+  <aside class="stack">
+    <article class="card form-card">
+      <p class="overline">Purchase desk</p>
+      <h2 class="card-title">Log a purchase</h2>
+      {% if has_customers %}
+        {% if has_products %}
+        <form method="post" action="/brand/purchases" class="form">
+          <label class="field">
+            <span>Customer</span>
+            <select class="input" name="customer_id" required>
+              <option value="" disabled selected>Choose a customer</option>
+              {% for c in customers %}<option value="{{ c.id }}">{{ c.label }}</option>{% endfor %}
+            </select>
+          </label>
+          <label class="field">
+            <span>Product</span>
+            <select class="input" name="product_id" required>
+              <option value="" disabled selected>Choose a product</option>
+              {% for p in products %}<option value="{{ p.id }}">{{ p.label }}</option>{% endfor %}
+            </select>
+          </label>
+          <p class="hint">Timestamped now. Reward computed from the current rule and issued in the same step.</p>
+          <button class="btn btn-pine btn-block" type="submit">Log purchase &amp; issue reward</button>
+        </form>
+        {% else %}
+        <p class="empty">You have no active products yet. <a class="text-link" href="/brand/products">Add one first →</a></p>
+        {% endif %}
+      {% else %}
+      <p class="empty">No customers exist yet.</p>
+      {% endif %}
+    </article>
+
+    <article class="card quiet-card">
+      <p class="overline">Where purchases come from</p>
+      <ul class="steps">
+        <li><strong>This desk</strong><span>Log a counter sale in seconds.</span></li>
+        <li><strong>Your POS</strong><span>POST to <code>/api/v1/purchases</code> with your brand API key.</span></li>
+        <li><strong>Customer redemption</strong><span>When a customer spends credits, the purchase is recorded here too.</span></li>
+      </ul>
+    </article>
+  </aside>
+</section>
+{% endblock %}

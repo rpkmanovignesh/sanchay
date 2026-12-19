@@ -1,0 +1,49 @@
+use sqlx::FromRow;
+
+#[derive(Clone, Debug, FromRow)]
+pub struct Brand {
+    pub id: i64,
+    pub name: String,
+    pub slug: String,
+    pub email: String,
+    pub password_hash: String,
+    pub api_key: String,
+    pub winback_paise: i64,
+    pub credit_expiry_days: i64,
+    pub created_at: i64,
+}
+
+#[derive(Clone, Debug, FromRow)]
+pub struct Customer {
+    pub id: i64,
+    pub name: String,
+    pub email: String,
+    pub password_hash: String,
+    pub created_at: i64,
+}
+
+#[derive(Clone, Debug, FromRow)]
+pub struct Product {
+    pub id: i64,
+    pub brand_id: i64,
+    pub name: String,
+    pub price_paise: i64,
+    pub active: i64,
+    pub created_at: i64,
+}
+
+#[derive(Clone, Debug, FromRow)]
+pub struct RewardRule {
+    pub brand_id: i64,
+    pub kind: String,
+    pub value: i64,
+    pub updated_at: i64,
+}
+
+#[derive(Clone, Debug, FromRow)]
+pub struct Budget {
+    pub brand_id: i64,
+    pub month: String,
+    pub budget_paise: i64,
+    pub per_customer_cap_paise: i64,
+}

@@ -1,0 +1,17 @@
+/target
+.env
+*.db
+*.db-shm
+*.db-wal
+/sanchay.db*
+
+# Android build output / local config
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+android/.idea/
+android/.kotlin/
+android/*.iml
+
+.DS_Store

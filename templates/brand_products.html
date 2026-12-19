@@ -1,0 +1,63 @@
+{% extends "brand_base.html" %}
+{% block title %}Products{% endblock %}
+{% block content %}
+<header class="page-head">
+  <div>
+    <p class="overline">Catalogue</p>
+    <h1 class="display">Your <em>catalogue</em></h1>
+    <p class="lede">Every active product earns customers credits under your reward rule. Pause a product to retire it from new purchases.</p>
+  </div>
+</header>
+
+<section class="form-grid">
+  <div class="stack">
+    <article class="card table-card">
+      <div class="card-head">
+        <div>
+          <p class="overline">On the shelf</p>
+          <h2 class="card-title">Products</h2>
+        </div>
+      </div>
+      {% if has_products %}
+      <div class="product-list">
+        {% for p in products %}
+        <div class="product-row">
+          <div class="product-main">
+            <strong>{{ p.name }}</strong>
+            <span class="pill {% if p.in_stock %}pill-pine{% else %}pill-muted{% endif %}">{{ p.status }}</span>
+          </div>
+          <div class="product-side">
+            <span class="price">{{ p.price }}</span>
+            <span class="muted small">added {{ p.added }}</span>
+            <form method="post" action="/brand/products/{{ p.id }}/toggle">
+              <button class="btn btn-ghost btn-xs" type="submit">{{ p.toggle_label }}</button>
+            </form>
+          </div>
+        </div>
+        {% endfor %}
+      </div>
+      {% else %}
+      <p class="empty">No products yet. Add your first one beside this list — the reward rule starts working the moment a purchase is logged.</p>
+      {% endif %}
+    </article>
+  </div>
+
+  <aside class="stack">
+    <article class="card form-card">
+      <p class="overline">New arrival</p>
+      <h2 class="card-title">Add a product</h2>
+      <form method="post" action="/brand/products" class="form">
+        <label class="field">
+          <span>Product name</span>
+          <input class="input" type="text" name="name" placeholder="e.g. Monsoon Malabar — 250g" required maxlength="120">
+        </label>
+        <label class="field">
+          <span>Price</span>
+          <div class="affix"><span class="affix-tag">₹</span><input type="text" name="price" inputmode="decimal" placeholder="480.00" required></div>
+        </label>
+        <button type="submit" class="btn btn-pine btn-block">Add product</button>
+      </form>
+    </article>
+  </aside>
+</section>
+{% endblock %}

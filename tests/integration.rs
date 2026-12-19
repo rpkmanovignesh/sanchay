@@ -1,0 +1,770 @@
+//! Integration tests for Sanchay's money and win-back engine, run against a
+//! real (temporary, file-backed) SQLite database with all migrations applied.
+
+use sanchay::churn::{Assessment, ChurnModel, Features, GapRuleModel};
+use sanchay::config::Config;
+use sanchay::ledger::{self, Entry};
+use sanchay::models::RewardRule;
+use sanchay::rewards::{self, IssueOutcome, RewardError, SkipReason};
+use sanchay::timeutil::{month_key, DAY};
+use sanchay::{db, expiry, winback};
+use sqlx::SqlitePool;
+use tempfile::TempDir;
+
+const NOW: i64 = 1_790_000_000;
+
+struct Env {
+    _dir: TempDir,
+    pool: SqlitePool,
+    cfg: Config,
+}
+
+impl Env {
+    async fn new() -> Self {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let url = format!("sqlite://{}/test.db", dir.path().display());
+        let pool = db::connect(&url).await.expect("connect + migrate");
+        let cfg = Config {
+            database_url: url,
+            bind_addr: "127.0.0.1:0".to_string(),
+            platform_fee_bps: 1000,
+            churn_margin_pct: 25.0,
+            session_days: 30,
+            cookie_secure: false,
+            seed_on_empty: false,
+        };
+        Self {
+            _dir: dir,
+            pool,
+            cfg,
+        }
+    }
+
+    async fn brand(
+        &self,
+        name: &str,
+        rule: Option<(&str, i64)>,
+        budget: Option<(i64, i64)>,
+        winback_paise: i64,
+        expiry_days: i64,
+    ) -> i64 {
+        let id: i64 = sqlx::query_scalar(
+            "INSERT INTO brands (name, slug, email, password_hash, api_key, winback_paise, credit_expiry_days, created_at)
+             VALUES (?, ?, ?, 'x', ?, ?, ?, ?) RETURNING id",
+        )
+        .bind(name)
+        .bind(name.to_lowercase().replace(' ', "-"))
+        .bind(format!("{}@brand.test", name.to_lowercase().replace(' ', "")))
+        .bind(format!("sk_test_{}", name.to_lowercase().replace(' ', "")))
+        .bind(winback_paise)
+        .bind(expiry_days)
+        .bind(NOW - 400 * DAY)
+        .fetch_one(&self.pool)
+        .await
+        .unwrap();
+        if let Some((kind, value)) = rule {
+            sqlx::query(
+                "INSERT INTO reward_rules (brand_id, kind, value, updated_at) VALUES (?, ?, ?, ?)",
+            )
+            .bind(id)
+            .bind(kind)
+            .bind(value)
+            .bind(NOW - 400 * DAY)
+            .execute(&self.pool)
+            .await
+            .unwrap();
+        }
+        if let Some((budget_paise, cap_paise)) = budget {
+            self.budget(id, NOW, budget_paise, cap_paise).await;
+        }
+        id
+    }
+
+    async fn budget(&self, brand_id: i64, ts: i64, budget_paise: i64, cap_paise: i64) {
+        sqlx::query(
+            "INSERT INTO budgets (brand_id, month, budget_paise, per_customer_cap_paise) VALUES (?, ?, ?, ?)
+             ON CONFLICT(brand_id, month) DO UPDATE SET budget_paise = excluded.budget_paise, per_customer_cap_paise = excluded.per_customer_cap_paise",
+        )
+        .bind(brand_id)
+        .bind(month_key(ts))
+        .bind(budget_paise)
+        .bind(cap_paise)
+        .execute(&self.pool)
+        .await
+        .unwrap();
+    }
+
+    async fn customer(&self, name: &str) -> i64 {
+        sqlx::query_scalar(
+            "INSERT INTO customers (name, email, password_hash, created_at) VALUES (?, ?, 'x', ?) RETURNING id",
+        )
+        .bind(name)
+        .bind(format!("{}@c.test", name.to_lowercase().replace(' ', ".")))
+        .bind(NOW - 400 * DAY)
+        .fetch_one(&self.pool)
+        .await
+        .unwrap()
+    }
+
+    async fn product(&self, brand_id: i64, name: &str, price_paise: i64) -> i64 {
+        sqlx::query_scalar(
+            "INSERT INTO products (brand_id, name, price_paise, active, created_at) VALUES (?, ?, ?, 1, ?) RETURNING id",
+        )
+        .bind(brand_id)
+        .bind(name)
+        .bind(price_paise)
+        .bind(NOW - 400 * DAY)
+        .fetch_one(&self.pool)
+        .await
+        .unwrap()
+    }
+
+    async fn balance(&self, customer_id: i64, brand_id: i64) -> i64 {
+        let mut conn = self.pool.acquire().await.unwrap();
+        ledger::balance(&mut conn, customer_id, brand_id)
+            .await
+            .unwrap()
+    }
+
+    async fn count(&self, table: &str) -> i64 {
+        sqlx::query_scalar(&format!("SELECT COUNT(*) FROM {table}"))
+            .fetch_one(&self.pool)
+            .await
+            .unwrap()
+    }
+
+    /// Insert a bare purchase row (no reward) to shape a buying history.
+    async fn raw_purchase(
+        &self,
+        customer_id: i64,
+        brand_id: i64,
+        product_id: i64,
+        amount: i64,
+        at: i64,
+    ) {
+        sqlx::query(
+            "INSERT INTO purchases (customer_id, brand_id, product_id, amount_paise, credits_applied_paise, purchased_at, created_at)
+             VALUES (?, ?, ?, ?, 0, ?, ?)",
+        )
+        .bind(customer_id)
+        .bind(brand_id)
+        .bind(product_id)
+        .bind(amount)
+        .bind(at)
+        .bind(at)
+        .execute(&self.pool)
+        .await
+        .unwrap();
+    }
+}
+
+#[test]
+fn reward_math_uses_basis_points_and_rupee_parsing() {
+    let rule = RewardRule {
+        brand_id: 1,
+        kind: "percent".to_string(),
+        value: 750,
+        updated_at: 0,
+    };
+    assert_eq!(rewards::calc_reward_paise(&rule, 100_000), 7_500);
+    assert_eq!(rewards::calc_reward_paise(&rule, 49_900), 3_742);
+
+    let fixed = RewardRule {
+        brand_id: 1,
+        kind: "fixed".to_string(),
+        value: 4_000,
+        updated_at: 0,
+    };
+    assert_eq!(rewards::calc_reward_paise(&fixed, 125_000), 4_000);
+    assert_eq!(sanchay::money::fee_paise(7_500, 1000), 750);
+    assert_eq!(sanchay::money::parse_rupees("1,250.50").unwrap(), 125_050);
+    assert!(sanchay::money::parse_rupees("-5").is_err());
+    assert!(sanchay::money::parse_rupees("12.345").is_err());
+}
+
+#[tokio::test]
+async fn purchase_issues_reward_records_fee_and_updates_balance() {
+    let env = Env::new().await;
+    let brand = env
+        .brand(
+            "Malt & Moss",
+            Some(("percent", 1000)),
+            Some((600_000, 400_000)),
+            7_500,
+            180,
+        )
+        .await;
+    let customer = env.customer("Meera Nair").await;
+    let product = env.product(brand, "Monsoon Malabar", 100_000).await;
+
+    let logged = rewards::log_purchase(&env.pool, &env.cfg, brand, customer, product, NOW)
+        .await
+        .unwrap();
+    let issued = match &logged.outcome {
+        IssueOutcome::Issued(i) => i,
+        other => panic!("expected issued reward, got {other:?}"),
+    };
+    assert_eq!(issued.reward_paise, 10_000);
+    assert_eq!(issued.fee_paise, 1_000);
+    assert_eq!(env.balance(customer, brand).await, 10_000);
+
+    // One platform fee row, 10% of the reward, linked to the reward ledger entry.
+    let fee: (i64, i64, i64, i64) =
+        sqlx::query_as("SELECT ledger_id, reward_paise, fee_bps, fee_paise FROM platform_fees")
+            .fetch_one(&env.pool)
+            .await
+            .unwrap();
+    assert_eq!(fee, (issued.ledger_id, 10_000, 1000, 1_000));
+
+    // The earned lot carries an expiry of brand expiry days.
+    let expires_at: Option<i64> = sqlx::query_scalar("SELECT expires_at FROM ledger WHERE id = ?")
+        .bind(issued.ledger_id)
+        .fetch_one(&env.pool)
+        .await
+        .unwrap();
+    assert_eq!(expires_at, Some(NOW + 180 * DAY));
+
+    // Fees do not reduce the brand's reward budget: the ledger only counts rewards.
+    let month = month_key(NOW);
+    let mut conn = env.pool.acquire().await.unwrap();
+    let used = rewards::brand_month_rewards(&mut conn, brand, &month)
+        .await
+        .unwrap();
+    assert_eq!(used, 10_000);
+}
+
+#[tokio::test]
+async fn credits_are_locked_to_the_brand_that_issued_them() {
+    let env = Env::new().await;
+    let brand_a = env
+        .brand(
+            "Alpha Coffee",
+            Some(("percent", 1000)),
+            Some((600_000, 400_000)),
+            7_500,
+            180,
+        )
+        .await;
+    let brand_b = env
+        .brand(
+            "Beta Spice",
+            Some(("fixed", 1_000)),
+            Some((100_000, 100_000)),
+            6_000,
+            180,
+        )
+        .await;
+    let customer = env.customer("Meera Nair").await;
+    let product_a = env.product(brand_a, "Roast", 100_000).await;
+    let product_b = env.product(brand_b, "Pepper", 50_000).await;
+
+    // Earn 10,000 paise of Alpha credits only.
+    rewards::log_purchase(&env.pool, &env.cfg, brand_a, customer, product_a, NOW)
+        .await
+        .unwrap();
+    assert_eq!(env.balance(customer, brand_a).await, 10_000);
+    assert_eq!(env.balance(customer, brand_b).await, 0);
+
+    // Alpha credits are invisible at Beta.
+    let err = rewards::redeem(&env.pool, &env.cfg, customer, brand_b, product_b, 500, NOW)
+        .await
+        .unwrap_err();
+    assert!(matches!(err, RewardError::InsufficientCredits));
+
+    // A product from another brand is not redeemable through this brand.
+    let err = rewards::redeem(&env.pool, &env.cfg, customer, brand_a, product_b, 500, NOW)
+        .await
+        .unwrap_err();
+    assert!(matches!(err, RewardError::ProductNotFound));
+
+    // Over-spending and non-positive amounts are rejected.
+    let err = rewards::redeem(
+        &env.pool, &env.cfg, customer, brand_a, product_a, 20_000, NOW,
+    )
+    .await
+    .unwrap_err();
+    assert!(matches!(err, RewardError::InsufficientCredits));
+    let err = rewards::redeem(
+        &env.pool, &env.cfg, customer, brand_a, product_a, 200_000, NOW,
+    )
+    .await
+    .unwrap_err();
+    assert!(matches!(err, RewardError::CreditsExceedPrice));
+    let err = rewards::redeem(&env.pool, &env.cfg, customer, brand_a, product_a, 0, NOW)
+        .await
+        .unwrap_err();
+    assert!(matches!(err, RewardError::InvalidCredits));
+
+    // A valid same-brand redemption: spend 4,000, pay 96,000 cash, earn 10% of the cash.
+    let outcome = rewards::redeem(
+        &env.pool,
+        &env.cfg,
+        customer,
+        brand_a,
+        product_a,
+        4_000,
+        NOW + 60,
+    )
+    .await
+    .unwrap();
+    assert_eq!(outcome.spent_paise, 4_000);
+    assert_eq!(outcome.cash_paise, 96_000);
+    assert_eq!(outcome.earned_paise, 9_600);
+    assert_eq!(outcome.balance_after_paise, 10_000 - 4_000 + 9_600);
+    assert_eq!(env.balance(customer, brand_a).await, 15_600);
+    assert_eq!(env.balance(customer, brand_b).await, 0);
+
+    // The redemption is recorded as a purchase with the credits applied.
+    let applied: i64 =
+        sqlx::query_scalar("SELECT credits_applied_paise FROM purchases WHERE id = ?")
+            .bind(outcome.purchase_id)
+            .fetch_one(&env.pool)
+            .await
+            .unwrap();
+    assert_eq!(applied, 4_000);
+
+    // Paying the full price with credits earns nothing new.
+    let product_small = env.product(brand_a, "Sample", 5_000).await;
+    let outcome = rewards::redeem(
+        &env.pool,
+        &env.cfg,
+        customer,
+        brand_a,
+        product_small,
+        5_000,
+        NOW + 120,
+    )
+    .await
+    .unwrap();
+    assert_eq!(outcome.cash_paise, 0);
+    assert_eq!(outcome.earned_paise, 0);
+    assert_eq!(outcome.skipped, Some(SkipReason::ZeroBase));
+    assert_eq!(env.balance(customer, brand_a).await, 10_600);
+}
+
+#[tokio::test]
+async fn exhausted_budget_still_logs_purchase_but_skips_reward_and_fee() {
+    let env = Env::new().await;
+    let brand = env
+        .brand(
+            "Tight Budget",
+            Some(("percent", 1000)),
+            Some((15_000, 40_000)),
+            5_000,
+            180,
+        )
+        .await;
+    let customer = env.customer("Aarav Sharma").await;
+    let product = env.product(brand, "Box", 100_000).await; // 10% = 10,000 reward
+
+    let first = rewards::log_purchase(&env.pool, &env.cfg, brand, customer, product, NOW)
+        .await
+        .unwrap();
+    assert!(matches!(first.outcome, IssueOutcome::Issued(_)));
+
+    // 10,000 + 10,000 > 15,000 budget.
+    let second = rewards::log_purchase(&env.pool, &env.cfg, brand, customer, product, NOW + 10)
+        .await
+        .unwrap();
+    assert!(matches!(
+        second.outcome,
+        IssueOutcome::Skipped(SkipReason::BudgetExhausted)
+    ));
+
+    assert_eq!(env.count("purchases").await, 2);
+    assert_eq!(env.balance(customer, brand).await, 10_000);
+    assert_eq!(env.count("platform_fees").await, 1);
+    let rewards_issued: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM ledger WHERE kind = 'earned'")
+            .fetch_one(&env.pool)
+            .await
+            .unwrap();
+    assert_eq!(rewards_issued, 1);
+
+    // Raising the budget later lets the next purchase issue again, counting existing rewards.
+    env.budget(brand, NOW, 100_000, 40_000).await;
+    let third = rewards::log_purchase(&env.pool, &env.cfg, brand, customer, product, NOW + 20)
+        .await
+        .unwrap();
+    match third.outcome {
+        IssueOutcome::Issued(i) => assert_eq!(i.reward_paise, 10_000),
+        other => panic!("expected reward after budget raise, got {other:?}"),
+    }
+    let month = month_key(NOW);
+    let mut conn = env.pool.acquire().await.unwrap();
+    assert_eq!(
+        rewards::brand_month_rewards(&mut conn, brand, &month)
+            .await
+            .unwrap(),
+        20_000
+    );
+}
+
+#[tokio::test]
+async fn per_customer_monthly_cap_limits_one_customer_only() {
+    let env = Env::new().await;
+    let brand = env
+        .brand(
+            "Capped",
+            Some(("fixed", 4_000)),
+            Some((100_000, 5_000)),
+            5_000,
+            180,
+        )
+        .await;
+    let meera = env.customer("Meera Nair").await;
+    let aarav = env.customer("Aarav Sharma").await;
+    let product = env.product(brand, "Serum", 125_000).await;
+
+    let first = rewards::log_purchase(&env.pool, &env.cfg, brand, meera, product, NOW)
+        .await
+        .unwrap();
+    assert!(matches!(first.outcome, IssueOutcome::Issued(_)));
+
+    // 4,000 already issued this month; another 4,000 would cross the 5,000 cap.
+    let second = rewards::log_purchase(&env.pool, &env.cfg, brand, meera, product, NOW + 10)
+        .await
+        .unwrap();
+    assert!(matches!(
+        second.outcome,
+        IssueOutcome::Skipped(SkipReason::CustomerCapReached)
+    ));
+    assert_eq!(env.balance(meera, brand).await, 4_000);
+
+    // Another customer has their own cap.
+    let other = rewards::log_purchase(&env.pool, &env.cfg, brand, aarav, product, NOW + 20)
+        .await
+        .unwrap();
+    assert!(matches!(other.outcome, IssueOutcome::Issued(_)));
+    assert_eq!(env.balance(aarav, brand).await, 4_000);
+
+    // A new month resets the per-customer cap (budget carries forward).
+    let next_month = NOW + 32 * DAY;
+    let res = rewards::log_purchase(&env.pool, &env.cfg, brand, meera, product, next_month)
+        .await
+        .unwrap();
+    assert!(matches!(res.outcome, IssueOutcome::Issued(_)));
+    assert_eq!(env.balance(meera, brand).await, 8_000);
+    assert_eq!(env.count("platform_fees").await, 3);
+}
+
+#[tokio::test]
+async fn winback_flags_once_per_overdue_stretch_and_rewards_new_period() {
+    let env = Env::new().await;
+    let brand = env
+        .brand(
+            "Auric",
+            Some(("percent", 500)),
+            Some((400_000, 30_000)),
+            5_000,
+            90,
+        )
+        .await;
+    let customer = env.customer("Meera Nair").await;
+    let product = env.product(brand, "Face Dew", 125_000).await;
+
+    // Four purchases, 12 days apart, last one 34 days ago → overdue by the +25% margin.
+    for ago in [70, 58, 46, 34] {
+        env.raw_purchase(customer, brand, product, 125_000, NOW - ago * DAY)
+            .await;
+    }
+
+    let model = GapRuleModel::new(env.cfg.churn_margin_pct);
+    let first = winback::run_winback_check(&env.pool, &env.cfg, &model, NOW)
+        .await
+        .unwrap();
+    assert_eq!(first.pairs_checked, 1);
+    assert_eq!(first.overdue, 1);
+    assert_eq!(first.issued, 1);
+    assert_eq!(first.issued_paise, 5_000);
+    assert_eq!(env.balance(customer, brand).await, 5_000);
+    assert_eq!(env.count("winbacks").await, 1);
+    assert_eq!(env.count("platform_fees").await, 1);
+    assert_eq!(env.count("notifications").await, 1);
+
+    let (reason, score, median, days): (String, f64, f64, f64) = sqlx::query_as(
+        "SELECT reason, risk_score, median_gap_days, days_since_last FROM overdue_flags WHERE customer_id = ? AND brand_id = ?",
+    )
+    .bind(customer)
+    .bind(brand)
+    .fetch_one(&env.pool)
+    .await
+    .unwrap();
+    assert!(
+        reason.contains("last purchase was 34 days ago"),
+        "reason: {reason}"
+    );
+    assert!((score - 2.83).abs() < 0.02, "score: {score}");
+    assert!((median - 12.0).abs() < 1e-9);
+    assert!((days - 34.0).abs() < 1e-9);
+
+    // Running again rewards nothing: same overdue period (same last purchase).
+    let second = winback::run_winback_check(&env.pool, &env.cfg, &model, NOW + 3600)
+        .await
+        .unwrap();
+    assert_eq!(second.overdue, 1);
+    assert_eq!(second.issued, 0);
+    assert_eq!(second.already_rewarded, 1);
+    assert_eq!(env.count("winbacks").await, 1);
+    assert_eq!(env.count("platform_fees").await, 1);
+    assert_eq!(env.balance(customer, brand).await, 5_000);
+
+    // A fresh purchase clears the overdue flag; the customer is no longer lapsing.
+    let logged = rewards::log_purchase(
+        &env.pool,
+        &env.cfg,
+        brand,
+        customer,
+        product,
+        NOW + 2 * 3600,
+    )
+    .await
+    .unwrap();
+    assert!(matches!(logged.outcome, IssueOutcome::Issued(_)));
+    let earned = rewards::Issued {
+        ledger_id: 0,
+        reward_paise: 6_250,
+        fee_paise: 625,
+    };
+    assert_eq!(
+        logged.outcome.issued().unwrap().reward_paise,
+        earned.reward_paise
+    );
+
+    let after_purchase = winback::run_winback_check(&env.pool, &env.cfg, &model, NOW + 3 * 3600)
+        .await
+        .unwrap();
+    assert_eq!(after_purchase.overdue, 0);
+    assert_eq!(after_purchase.cleared, 1);
+    assert_eq!(env.count("overdue_flags").await, 0);
+
+    // 18 days after that purchase (median gap still 12 days) they are overdue again,
+    // and this is a new overdue period, so a second win-back is issued.
+    let later = NOW + 18 * DAY + 3 * 3600;
+    let third = winback::run_winback_check(&env.pool, &env.cfg, &model, later)
+        .await
+        .unwrap();
+    assert_eq!(third.overdue, 1);
+    assert_eq!(third.issued, 1);
+    assert_eq!(third.already_rewarded, 0);
+    assert_eq!(env.count("winbacks").await, 2);
+    assert_eq!(env.balance(customer, brand).await, 5_000 + 6_250 + 5_000);
+
+    // And that second period is itself only rewarded once.
+    let fourth = winback::run_winback_check(&env.pool, &env.cfg, &model, later + 600)
+        .await
+        .unwrap();
+    assert_eq!(fourth.issued, 0);
+    assert_eq!(fourth.already_rewarded, 1);
+    assert_eq!(env.count("winbacks").await, 2);
+}
+
+#[tokio::test]
+async fn winback_respects_budget_and_waits_instead_of_dropping_customer() {
+    let env = Env::new().await;
+    // Budget smaller than one win-back reward: the customer is flagged but cannot be sent one.
+    let brand = env
+        .brand(
+            "Small Purse",
+            Some(("fixed", 1_000)),
+            Some((4_000, 40_000)),
+            5_000,
+            90,
+        )
+        .await;
+    let customer = env.customer("Kabir Mehta").await;
+    let product = env.product(brand, "Bal", 50_000).await;
+    for ago in [60, 48, 36, 24] {
+        env.raw_purchase(customer, brand, product, 50_000, NOW - ago * DAY)
+            .await;
+    }
+
+    let model = GapRuleModel::new(25.0);
+    let run = winback::run_winback_check(&env.pool, &env.cfg, &model, NOW)
+        .await
+        .unwrap();
+    assert_eq!(run.overdue, 1);
+    assert_eq!(run.issued, 0);
+    assert_eq!(run.skipped_budget, 1);
+    assert_eq!(env.count("overdue_flags").await, 1);
+    assert_eq!(env.count("winbacks").await, 0);
+    assert_eq!(env.balance(customer, brand).await, 0);
+    let notified: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM notifications")
+        .fetch_one(&env.pool)
+        .await
+        .unwrap();
+    assert_eq!(notified, 0);
+
+    // Notify-worthy only when a reward actually goes out. After the purse grows, the
+    // still-flagged customer is retried and rewarded on the next run.
+    env.budget(brand, NOW, 50_000, 40_000).await;
+    let retry = winback::run_winback_check(&env.pool, &env.cfg, &model, NOW + 3600)
+        .await
+        .unwrap();
+    assert_eq!(retry.issued, 1);
+    assert_eq!(env.count("winbacks").await, 1);
+    assert_eq!(env.count("notifications").await, 1);
+}
+
+#[tokio::test]
+async fn expiry_consumes_oldest_credits_first_and_is_idempotent() {
+    let env = Env::new().await;
+    // No reward rule: redemptions spend credits without earning new ones, keeping lots simple.
+    let brand = env
+        .brand("Quiet Brand", None, Some((100_000, 100_000)), 500, 10)
+        .await;
+    let customer = env.customer("Diya Patel").await;
+    let product = env.product(brand, "Thing", 50_000).await;
+
+    let mut conn = env.pool.acquire().await.unwrap();
+    let lot1 = ledger::insert_entry(
+        &mut conn,
+        &Entry {
+            customer_id: customer,
+            brand_id: brand,
+            amount_paise: 2_000,
+            kind: ledger::EARNED.to_string(),
+            reason: "First lot".to_string(),
+            purchase_id: None,
+            expires_at: Some(NOW + 10 * DAY),
+            expired_lot_id: None,
+            created_at: NOW,
+        },
+    )
+    .await
+    .unwrap();
+    let lot2 = ledger::insert_entry(
+        &mut conn,
+        &Entry {
+            customer_id: customer,
+            brand_id: brand,
+            amount_paise: 2_000,
+            kind: ledger::WINBACK.to_string(),
+            reason: "Second lot".to_string(),
+            purchase_id: None,
+            expires_at: Some(NOW + 15 * DAY),
+            expired_lot_id: None,
+            created_at: NOW + 5 * DAY,
+        },
+    )
+    .await
+    .unwrap();
+    drop(conn);
+
+    // Spend 500 on day 6 → FIFO takes it all from lot 1, leaving 1,500 there and 2,000 in lot 2.
+    let outcome = rewards::redeem(
+        &env.pool,
+        &env.cfg,
+        customer,
+        brand,
+        product,
+        500,
+        NOW + 6 * DAY,
+    )
+    .await
+    .unwrap();
+    assert_eq!(outcome.skipped, Some(SkipReason::NoRuleConfigured));
+    assert_eq!(env.balance(customer, brand).await, 3_500);
+
+    // Nothing is due yet.
+    assert_eq!(
+        expiry::expire_due(&env.pool, NOW + 9 * DAY).await.unwrap(),
+        0
+    );
+
+    // Day 11: lot 1's remaining 1,500 is written off, lot 2 is untouched.
+    assert_eq!(
+        expiry::expire_due(&env.pool, NOW + 11 * DAY).await.unwrap(),
+        1
+    );
+    assert_eq!(env.balance(customer, brand).await, 2_000);
+    let expired: Vec<(i64, Option<i64>, i64, Option<i64>)> = sqlx::query_as(
+        "SELECT amount_paise, expired_lot_id, brand_id, expires_at FROM ledger WHERE kind = 'expired'",
+    )
+    .fetch_all(&env.pool)
+    .await
+    .unwrap();
+    assert_eq!(expired, vec![(-1_500, Some(lot1), brand, None)]);
+
+    // Idempotent: running again on the same day writes nothing.
+    assert_eq!(
+        expiry::expire_due(&env.pool, NOW + 11 * DAY).await.unwrap(),
+        0
+    );
+    assert_eq!(env.balance(customer, brand).await, 2_000);
+
+    // Day 16: lot 2 expires in full.
+    assert_eq!(
+        expiry::expire_due(&env.pool, NOW + 16 * DAY).await.unwrap(),
+        1
+    );
+    assert_eq!(env.balance(customer, brand).await, 0);
+    assert_eq!(
+        expiry::expire_due(&env.pool, NOW + 20 * DAY).await.unwrap(),
+        0
+    );
+    let lot_ids: Vec<Option<i64>> =
+        sqlx::query_scalar("SELECT expired_lot_id FROM ledger WHERE kind = 'expired' ORDER BY id")
+            .fetch_all(&env.pool)
+            .await
+            .unwrap();
+    assert_eq!(lot_ids, vec![Some(lot1), Some(lot2)]);
+}
+
+/// A plug-in model proving the engine depends only on the `ChurnModel` trait.
+struct AlwaysOverdue;
+
+impl ChurnModel for AlwaysOverdue {
+    fn assess(&self, features: &Features) -> Assessment {
+        Assessment {
+            overdue: true,
+            risk_score: 9.99,
+            reason: format!(
+                "Custom model flagged a customer with {} purchase(s)",
+                features.purchase_count
+            ),
+        }
+    }
+}
+
+#[tokio::test]
+async fn churn_model_is_swappable() {
+    let env = Env::new().await;
+    let brand = env
+        .brand(
+            "Model Test",
+            Some(("fixed", 1_000)),
+            Some((100_000, 100_000)),
+            5_000,
+            90,
+        )
+        .await;
+    let customer = env.customer("New Shopper").await;
+    let product = env.product(brand, "Sample", 20_000).await;
+
+    // One purchase 5 days ago: the default gap rule needs 3 purchases, so it stays quiet.
+    env.raw_purchase(customer, brand, product, 20_000, NOW - 5 * DAY)
+        .await;
+    let rule = GapRuleModel::new(25.0);
+    let quiet = winback::run_winback_check(&env.pool, &env.cfg, &rule, NOW)
+        .await
+        .unwrap();
+    assert_eq!(quiet.pairs_checked, 1);
+    assert_eq!(quiet.overdue, 0);
+    assert_eq!(quiet.issued, 0);
+
+    // The same data through a different `ChurnModel` is flagged and rewarded.
+    let custom = winback::run_winback_check(&env.pool, &env.cfg, &AlwaysOverdue, NOW)
+        .await
+        .unwrap();
+    assert_eq!(custom.overdue, 1);
+    assert_eq!(custom.issued, 1);
+    assert_eq!(env.balance(customer, brand).await, 5_000);
+    let reason: String =
+        sqlx::query_scalar("SELECT reason FROM overdue_flags WHERE customer_id = ?")
+            .bind(customer)
+            .fetch_one(&env.pool)
+            .await
+            .unwrap();
+    assert!(reason.contains("Custom model flagged"));
+}

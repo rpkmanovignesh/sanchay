@@ -1,0 +1,87 @@
+{% extends "brand_base.html" %}
+{% block title %}Win-back{% endblock %}
+{% block content %}
+<header class="page-head">
+  <div>
+    <p class="overline">Win-back engine</p>
+    <h1 class="display">Bring them <em>back</em></h1>
+    <p class="lede">Customers whose silence outlasts their usual buying rhythm are flagged, told to you in plain words, and sent a reward — only while budget and caps allow.</p>
+  </div>
+  <form method="post" action="/brand/winback/run">
+    <button class="btn btn-pine" type="submit">Run check now</button>
+  </form>
+</header>
+
+<section class="stat-strip">
+  <div><span class="overline">Win-back reward</span><strong>{{ winback_amount }}</strong><em>fixed, per lapsed customer</em></div>
+  <div><span class="overline">Overdue trigger</span><strong>gap + {{ margin_pct }}%</strong><em>median days between purchases</em></div>
+  <div><span class="overline">Credits expire after</span><strong>{{ expiry_days }} days</strong><em>from the day they are issued</em></div>
+  <div><span class="overline">Runs</span><strong>Daily</strong><em>automatically, plus “Run check now”</em></div>
+</section>
+
+<section class="stack">
+  <article class="card">
+    <div class="card-head">
+      <div>
+        <p class="overline">Flagged now</p>
+        <h2 class="card-title">Overdue customers</h2>
+      </div>
+      <span class="muted small">why they were flagged, in plain words</span>
+    </div>
+    {% if has_flags %}
+    <ul class="flag-list">
+      {% for f in flags %}
+      <li class="flag">
+        <div class="flag-head">
+          <div class="flag-who">
+            <strong>{{ f.name }}</strong>
+            <span class="muted small">{{ f.email }}</span>
+          </div>
+          <span class="pill {% if f.sent %}pill-pine{% else %}pill-marigold{% endif %}">{{ f.status }}</span>
+        </div>
+        <p class="flag-reason">{{ f.reason }}</p>
+        <dl class="flag-facts">
+          <div><dt>Risk score</dt><dd>{{ f.score }}</dd></div>
+          <div><dt>Days since last</dt><dd>{{ f.days_since_last }}</dd></div>
+          <div><dt>Usual gap</dt><dd>{{ f.median_gap }}</dd></div>
+          <div><dt>Last purchase</dt><dd>{{ f.last_purchase }}</dd></div>
+          <div><dt>Flagged</dt><dd>{{ f.flagged_at }}</dd></div>
+        </dl>
+      </li>
+      {% endfor %}
+    </ul>
+    {% else %}
+    <p class="empty">No one is overdue right now. Customers are checked daily — or press “Run check now” after new purchases land.</p>
+    {% endif %}
+  </article>
+
+  <article class="card table-card">
+    <div class="card-head">
+      <div>
+        <p class="overline">Auto-issued</p>
+        <h2 class="card-title">Win-back rewards sent</h2>
+      </div>
+      <span class="muted small">one per overdue stretch, never duplicated</span>
+    </div>
+    {% if has_sent %}
+    <div class="table-scroll">
+      <table class="ledger">
+        <thead><tr><th>When</th><th>Customer</th><th>Email</th><th class="num">Reward</th></tr></thead>
+        <tbody>
+          {% for s in sent %}
+          <tr>
+            <td class="muted nowrap">{{ s.when }}</td>
+            <td><strong>{{ s.customer }}</strong></td>
+            <td class="muted">{{ s.email }}</td>
+            <td class="num"><span class="credit">+{{ s.amount }}</span></td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% else %}
+    <p class="empty">No win-back rewards sent yet. The daily check will issue them automatically, or press “Run check now”.</p>
+    {% endif %}
+  </article>
+</section>
+{% endblock %}

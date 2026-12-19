@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#FAF7F1">
+  <title>{% block title %}Sanchay{% endblock %} · Sanchay</title>
+  <link rel="icon" type="image/svg+xml" href="/static/favicon.svg">
+  <link rel="stylesheet" href="/static/app.css">
+</head>
+<body class="m-body">
+<div class="m-shell">
+  <header class="m-top">
+    <a class="wordmark" href="/wallet" aria-label="Sanchay home">
+      <svg class="mark" viewBox="0 0 32 32" width="24" height="24" aria-hidden="true"><circle class="mark-ring" cx="12.5" cy="16" r="9"/><circle class="mark-dot" cx="19.5" cy="16" r="9"/></svg>
+      <span class="wordmark-text">Sanchay</span>
+    </a>
+    <div class="m-who">
+      <span class="m-avatar" aria-hidden="true">{{ first_name|truncate(1) }}</span>
+      <form method="post" action="/logout">
+        <button class="link-btn" type="submit">Log out</button>
+      </form>
+    </div>
+  </header>
+
+  <main class="m-main">
+    {% if has_flash %}
+    <div class="flash flash-m" role="status"><span class="flash-mark">✓</span><span>{{ flash }}</span></div>
+    {% endif %}
+    {% block content %}{% endblock %}
+  </main>
+
+  <nav class="m-tabs" aria-label="Customer navigation">
+    <a class="m-tab{% if active == "wallet" %} is-active{% endif %}" href="/wallet">
+      <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7.5A2.5 2.5 0 0 1 5.5 5H18a2 2 0 0 1 2 2v1H5.5A2.5 2.5 0 0 0 3 10.5z"/><path d="M3 10.5A2.5 2.5 0 0 1 5.5 8H20v9a2 2 0 0 1-2 2H5.5A2.5 2.5 0 0 1 3 16.5z"/><circle cx="16.5" cy="13.5" r="1.1" fill="currentColor" stroke="none"/></svg>
+      <span>Wallet</span>
+    </a>
+    <a class="m-tab{% if active == "shop" %} is-active{% endif %}" href="/shop">
+      <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 8h14l-1.2 11.2a1.5 1.5 0 0 1-1.5 1.3H7.7a1.5 1.5 0 0 1-1.5-1.3z"/><path d="M8.5 8V6.5a3.5 3.5 0 0 1 7 0V8"/></svg>
+      <span>Explore</span>
+    </a>
+  </nav>
+</div>
+</body>
+</html>

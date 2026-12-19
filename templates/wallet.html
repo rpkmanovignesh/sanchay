@@ -1,0 +1,44 @@
+{% extends "mobile_base.html" %}
+{% block title %}Wallet{% endblock %}
+{% block content %}
+<section class="m-hero">
+  <p class="overline">Hello, {{ first_name }}</p>
+  <h1 class="display-sm">Your <em>wallet</em></h1>
+  <p class="lede">Every brand keeps its own balance. Spend credits only where you earned them.</p>
+</section>
+
+{% if has_cards %}
+<section class="wallet-list">
+  {% for c in cards %}
+  <article class="w-card">
+    <div class="w-card-head">
+      <span class="mono">{{ c.monogram }}</span>
+      <div class="w-card-title"><h2>{{ c.brand_name }}</h2><span>Brand credits</span></div>
+    </div>
+    <div class="w-balance">
+      <span class="overline">Available</span>
+      <div class="w-amount{% if !c.positive %} is-zero{% endif %}">{{ c.balance }}</div>
+    </div>
+    {% if c.has_recent %}
+    <ul class="w-activity">
+      {% for a in c.recent %}
+      <li>
+        <div class="w-act-text"><span class="w-act-label">{{ a.label }}</span><span class="w-act-when">{{ a.when }}</span></div>
+        <span class="w-act-amount{% if a.positive %} is-plus{% endif %}">{{ a.amount }}</span>
+      </li>
+      {% endfor %}
+    </ul>
+    {% endif %}
+    <a class="btn btn-ghost btn-sm btn-block" href="/shop/{{ c.brand_id }}">Spend at {{ c.brand_name }} →</a>
+  </article>
+  {% endfor %}
+</section>
+{% else %}
+<section class="m-card m-empty">
+  <p class="overline">Nothing here yet</p>
+  <h2 class="card-title">Your wallet starts with a purchase</h2>
+  <p class="caption">Buy from a participating brand and credits appear here automatically. Brands you haven't shopped with stay hidden.</p>
+  <a class="btn btn-pine btn-block" href="/shop">Explore brands</a>
+</section>
+{% endif %}
+{% endblock %}

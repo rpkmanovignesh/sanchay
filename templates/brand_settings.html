@@ -1,0 +1,98 @@
+{% extends "brand_base.html" %}
+{% block title %}Reward settings{% endblock %}
+{% block content %}
+<header class="page-head">
+  <div>
+    <p class="overline">Rules &amp; limits</p>
+    <h1 class="display">Programme <em>rules</em></h1>
+    <p class="lede">Rewards are issued automatically from these numbers. Change them any time — new rewards follow the new rules straight away.</p>
+  </div>
+</header>
+
+{% if has_error %}<div class="alert" role="alert">{{ error }}</div>{% endif %}
+
+<section class="form-grid">
+  <form method="post" action="/brand/settings" class="stack">
+    <article class="card form-card">
+      <p class="overline">Earn rate</p>
+      <h2 class="card-title">Reward rule</h2>
+      <div class="choice-row">
+        <label class="choice">
+          <input type="radio" name="rule_kind" value="percent" {% if percent_selected %}checked{% endif %}>
+          <span class="choice-body"><strong>Percent of price</strong><span>e.g. 7.5 → 7.5% of each purchase, in credits</span></span>
+        </label>
+        <label class="choice">
+          <input type="radio" name="rule_kind" value="fixed" {% if fixed_selected %}checked{% endif %}>
+          <span class="choice-body"><strong>Fixed amount</strong><span>e.g. 40 → ₹40 in credits on every purchase</span></span>
+        </label>
+      </div>
+      <label class="field">
+        <span>Rule value</span>
+        <div class="affix"><input type="text" name="rule_value" value="{{ rule_value }}" inputmode="decimal" required><span class="affix-tag affix-end">% / ₹</span></div>
+        <span class="hint">Percent rules: enter 7.5 for 7.5%. Fixed rules: enter 40 for ₹40 per purchase.</span>
+      </label>
+    </article>
+
+    <article class="card form-card">
+      <p class="overline">Guardrails</p>
+      <h2 class="card-title">Monthly limits</h2>
+      <div class="field-pair">
+        <label class="field">
+          <span>Monthly reward budget</span>
+          <div class="affix"><span class="affix-tag">₹</span><input type="text" name="budget" value="{{ budget_value }}" inputmode="decimal" placeholder="60000.00" required></div>
+          <span class="hint">Rewards stop automatically when this is spent.</span>
+        </label>
+        <label class="field">
+          <span>Max reward per customer / month</span>
+          <div class="affix"><span class="affix-tag">₹</span><input type="text" name="cap" value="{{ cap_value }}" inputmode="decimal" placeholder="400.00" required></div>
+          <span class="hint">Caps each customer's credits from your brand.</span>
+        </label>
+      </div>
+    </article>
+
+    <article class="card form-card">
+      <p class="overline">Win-back &amp; expiry</p>
+      <h2 class="card-title">Lapsed customers &amp; credit life</h2>
+      <div class="field-pair">
+        <label class="field">
+          <span>Win-back reward (fixed)</span>
+          <div class="affix"><span class="affix-tag">₹</span><input type="text" name="winback" value="{{ winback_value }}" inputmode="decimal" required></div>
+          <span class="hint">Sent automatically to overdue customers when budget and caps allow.</span>
+        </label>
+        <label class="field">
+          <span>Credits expire after</span>
+          <div class="affix"><input type="text" name="expiry_days" value="{{ expiry_value }}" inputmode="numeric" required><span class="affix-tag affix-end">days</span></div>
+          <span class="hint">Applies to rewards issued from now on.</span>
+        </label>
+      </div>
+    </article>
+
+    <div><button type="submit" class="btn btn-pine">Save programme</button></div>
+  </form>
+
+  <aside class="stack">
+    <article class="card">
+      <p class="overline">Purchase API</p>
+      <h2 class="card-title">Log purchases from your POS</h2>
+      <p class="caption">Send purchases server-to-server. Rewards and fees are handled exactly like the dashboard form.</p>
+      <p class="code-label">Endpoint</p>
+      <pre class="code">POST /api/v1/purchases
+X-Api-Key: {{ api_key }}
+Content-Type: application/json
+
+{ "customer_email": "meera.nair@example.com", "product_id": 1 }</pre>
+      <p class="hint">Keep this key private. Every brand gets its own.</p>
+    </article>
+
+    <article class="card quiet-card">
+      <p class="overline">How a reward works</p>
+      <ul class="steps">
+        <li><strong>Earn</strong><span>Your rule is applied to the part of a purchase paid in cash.</span></li>
+        <li><strong>Lock</strong><span>Credits live only with your brand. They can't be spent anywhere else.</span></li>
+        <li><strong>Guard</strong><span>Monthly budget and per-customer cap are checked at issue time.</span></li>
+        <li><strong>Fee</strong><span>A platform fee is recorded per reward and billed to you separately.</span></li>
+      </ul>
+    </article>
+  </aside>
+</section>
+{% endblock %}
