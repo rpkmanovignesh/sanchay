@@ -10,8 +10,9 @@ use std::collections::HashMap;
 
 use sqlx::SqlitePool;
 
-use crate::churn::{ChurnModel, Features};
+use crate::churn::{Assessment, ChurnModel, Features};
 use crate::config::Config;
+use crate::intelligence::{self, ChurnArtifact};
 use crate::money::format_paise;
 use crate::rewards::{self, IssueOutcome, SkipReason};
 
@@ -56,13 +57,49 @@ impl WinbackSummary {
     }
 }
 
-/// Run the overdue check for every customer-brand pair and issue win-back rewards.
+/// Run the overdue check for every customer-brand pair using the transparent
+/// gap-rule (or any other custom `ChurnModel`) and issue win-back rewards.
 pub async fn run_winback_check(
     pool: &SqlitePool,
     cfg: &Config,
     model: &dyn ChurnModel,
     now: i64,
 ) -> anyhow::Result<WinbackSummary> {
+    run_check_with(pool, cfg, now, |_, features| model.assess(features)).await
+}
+
+/// Run the overdue check with the built-in learned churn model blended with the
+/// gap-rule floor. Each brand's latest stored model is loaded (or trained once)
+/// before the sweep.
+pub async fn run_winback_check_hybrid(
+    pool: &SqlitePool,
+    cfg: &Config,
+    base: &dyn ChurnModel,
+    now: i64,
+) -> anyhow::Result<WinbackSummary> {
+    let brand_ids: Vec<i64> = sqlx::query_scalar("SELECT id FROM brands")
+        .fetch_all(pool)
+        .await?;
+    let mut models: HashMap<i64, ChurnArtifact> = HashMap::new();
+    for brand_id in brand_ids {
+        let artifact = intelligence::ensure_model(pool, brand_id, now).await?;
+        models.insert(brand_id, artifact);
+    }
+    run_check_with(pool, cfg, now, |brand_id, features| {
+        intelligence::combine_assessment(base, models.get(&brand_id), features)
+    })
+    .await
+}
+
+async fn run_check_with<F>(
+    pool: &SqlitePool,
+    cfg: &Config,
+    now: i64,
+    assess: F,
+) -> anyhow::Result<WinbackSummary>
+where
+    F: Fn(i64, &Features) -> Assessment,
+{
     let rows: Vec<(i64, i64, i64, i64)> = sqlx::query_as(
         "SELECT customer_id, brand_id, purchased_at, amount_paise
          FROM purchases ORDER BY customer_id, brand_id, purchased_at, id",
@@ -89,7 +126,7 @@ pub async fn run_winback_check(
             continue;
         };
         summary.pairs_checked += 1;
-        let assessment = model.assess(&features);
+        let assessment = assess(brand_id, &features);
 
         if !assessment.overdue {
             let res =

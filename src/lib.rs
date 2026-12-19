@@ -1,9 +1,11 @@
+pub mod audit;
 pub mod auth;
 pub mod churn;
 pub mod config;
 pub mod cookies;
 pub mod db;
 pub mod expiry;
+pub mod intelligence;
 pub mod ledger;
 pub mod models;
 pub mod money;

@@ -409,6 +409,78 @@ pub fn password_problem(password: &str) -> Option<&'static str> {
     }
 }
 
+#[derive(Debug, thiserror::Error)]
+pub enum PasswordChangeError {
+    #[error("current password is incorrect")]
+    Incorrect,
+    #[error("{0}")]
+    Weak(&'static str),
+    #[error("database error: {0}")]
+    Db(#[from] sqlx::Error),
+}
+
+/// Verify the current password, enforce password policy, update the stored
+/// Argon2id hash and revoke every existing session for the account. Callers
+/// issue a fresh session for the browser that performed the change.
+pub async fn change_password(
+    pool: &SqlitePool,
+    kind: &str,
+    id: i64,
+    current_password: &str,
+    new_password: &str,
+) -> Result<(), PasswordChangeError> {
+    if current_password.len() > 1024 || new_password.len() > 1024 {
+        return Err(PasswordChangeError::Incorrect);
+    }
+    if let Some(problem) = password_problem(new_password) {
+        return Err(PasswordChangeError::Weak(problem));
+    }
+    let (hash_sql, update_sql) = match kind {
+        "brand" => (
+            "SELECT password_hash FROM brands WHERE id = ?",
+            "UPDATE brands SET password_hash = ? WHERE id = ?",
+        ),
+        "retailer" => (
+            "SELECT password_hash FROM retailers WHERE id = ?",
+            "UPDATE retailers SET password_hash = ? WHERE id = ?",
+        ),
+        "customer" => (
+            "SELECT password_hash FROM customers WHERE id = ?",
+            "UPDATE customers SET password_hash = ? WHERE id = ?",
+        ),
+        _ => return Err(PasswordChangeError::Incorrect),
+    };
+    let mut tx = pool.begin().await?;
+    let hash: Option<String> = sqlx::query_scalar(hash_sql)
+        .bind(id)
+        .fetch_optional(&mut *tx)
+        .await?;
+    let Some(hash) = hash else {
+        return Err(PasswordChangeError::Incorrect);
+    };
+    if !verify_password(current_password, &hash) {
+        return Err(PasswordChangeError::Incorrect);
+    }
+    if verify_password(new_password, &hash) {
+        return Err(PasswordChangeError::Weak(
+            "New password must be different from your current password.",
+        ));
+    }
+    let new_hash = hash_password(new_password).map_err(|_| PasswordChangeError::Incorrect)?;
+    sqlx::query(update_sql)
+        .bind(&new_hash)
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query("DELETE FROM sessions WHERE user_kind = ? AND user_id = ?")
+        .bind(kind)
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    Ok(())
+}
+
 pub async fn load_brand(pool: &SqlitePool, id: i64) -> Option<Brand> {
     sqlx::query_as::<_, Brand>(
         "SELECT id, name, slug, email, password_hash, api_key, winback_paise, credit_expiry_days,

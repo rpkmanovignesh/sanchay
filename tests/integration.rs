@@ -8,7 +8,7 @@ use sanchay::models::RewardRule;
 use sanchay::retailers::{self, RetailerError, RetailerTerms};
 use sanchay::rewards::{self, IssueOutcome, RewardError, SkipReason};
 use sanchay::timeutil::{month_key, DAY};
-use sanchay::{auth, db, expiry, winback};
+use sanchay::{auth, db, expiry, intelligence, winback};
 use sqlx::SqlitePool;
 use tempfile::TempDir;
 
@@ -1627,4 +1627,270 @@ async fn skipped_reward_budget_or_customer_cap_still_records_sale_and_commission
     assert_eq!(owed, (2, 6_000));
     assert_eq!(env.balance(customer, low_budget).await, 0);
     assert_eq!(env.balance(customer, low_cap).await, 0);
+}
+
+#[tokio::test]
+async fn manual_credit_adjustments_are_brand_locked_and_do_not_touch_budget_or_fees() {
+    let env = Env::new().await;
+    let brand_a = env
+        .brand(
+            "Malt & Moss",
+            Some(("percent", 1000)),
+            Some((600_000, 400_000)),
+            7_500,
+            180,
+        )
+        .await;
+    let brand_b = env
+        .brand(
+            "Auric Botanicals",
+            Some(("percent", 1000)),
+            Some((600_000, 400_000)),
+            5_000,
+            90,
+        )
+        .await;
+    let customer = env.customer("Meera Nair").await;
+    let product_a = env.product(brand_a, "Monsoon Malabar", 100_000).await;
+    let product_b = env.product(brand_b, "Neem Face Wash", 60_000).await;
+
+    let logged = rewards::log_purchase(&env.pool, &env.cfg, brand_a, customer, product_a, NOW)
+        .await
+        .unwrap();
+    assert!(matches!(logged.outcome, IssueOutcome::Issued(_)));
+    assert_eq!(env.balance(customer, brand_a).await, 10_000);
+    let fees_before: (i64, i64) = sqlx::query_as(
+        "SELECT COUNT(*), COALESCE(SUM(fee_paise), 0) FROM platform_fees WHERE brand_id = ?",
+    )
+    .bind(brand_a)
+    .fetch_one(&env.pool)
+    .await
+    .unwrap();
+    assert_eq!(fees_before, (1, 1_000));
+
+    // Positive adjustment appends an `adjusted` ledger row with no expiry.
+    let after_credit = rewards::adjust_credits(
+        &env.pool,
+        brand_a,
+        customer,
+        5_000,
+        "  Goodwill  ",
+        NOW + 10,
+    )
+    .await
+    .unwrap();
+    assert_eq!(after_credit, 15_000);
+    let adjusted_kind: String = sqlx::query_scalar(
+        "SELECT kind FROM ledger WHERE brand_id = ? AND customer_id = ? AND kind = 'adjusted'",
+    )
+    .bind(brand_a)
+    .bind(customer)
+    .fetch_one(&env.pool)
+    .await
+    .unwrap();
+    assert_eq!(adjusted_kind, "adjusted");
+    let reason: String = sqlx::query_scalar(
+        "SELECT reason FROM ledger WHERE brand_id = ? AND customer_id = ? AND kind = 'adjusted'",
+    )
+    .bind(brand_a)
+    .bind(customer)
+    .fetch_one(&env.pool)
+    .await
+    .unwrap();
+    assert!(reason.contains("Goodwill"));
+    let expires: Option<i64> = sqlx::query_scalar(
+        "SELECT expires_at FROM ledger WHERE brand_id = ? AND customer_id = ? AND kind = 'adjusted'",
+    )
+    .bind(brand_a)
+    .bind(customer)
+    .fetch_one(&env.pool)
+    .await
+    .unwrap();
+    assert!(expires.is_none());
+
+    // Negative adjustment can debit up to the existing balance, never below zero.
+    let after_debit =
+        rewards::adjust_credits(&env.pool, brand_a, customer, -3_000, "Correction", NOW + 20)
+            .await
+            .unwrap();
+    assert_eq!(after_debit, 12_000);
+    let err = rewards::adjust_credits(&env.pool, brand_a, customer, -12_001, "Too big", NOW + 30)
+        .await
+        .unwrap_err();
+    assert!(matches!(err, rewards::AdjustError::InsufficientBalance));
+    assert_eq!(env.balance(customer, brand_a).await, 12_000);
+    let err = rewards::adjust_credits(&env.pool, brand_a, customer, 0, "Zero", NOW + 40)
+        .await
+        .unwrap_err();
+    assert!(matches!(err, rewards::AdjustError::InvalidAmount));
+    let err = rewards::adjust_credits(
+        &env.pool,
+        brand_a,
+        customer,
+        100_000_001,
+        "Too large",
+        NOW + 50,
+    )
+    .await
+    .unwrap_err();
+    assert!(matches!(err, rewards::AdjustError::AmountTooLarge));
+
+    // Credits and debits are scoped to the issuing brand.
+    assert_eq!(env.balance(customer, brand_b).await, 0);
+    let err = rewards::adjust_credits(&env.pool, brand_b, customer, -100, "Not there", NOW + 60)
+        .await
+        .unwrap_err();
+    assert!(matches!(err, rewards::AdjustError::InsufficientBalance));
+    let b_balance =
+        rewards::adjust_credits(&env.pool, brand_b, customer, 2_000, "Welcome", NOW + 70)
+            .await
+            .unwrap();
+    assert_eq!(b_balance, 2_000);
+    assert_eq!(env.balance(customer, brand_a).await, 12_000);
+    let _ = product_b;
+
+    // Adjustments are outside the reward budget and fee engine.
+    let fees_after: (i64, i64) = sqlx::query_as(
+        "SELECT COUNT(*), COALESCE(SUM(fee_paise), 0) FROM platform_fees WHERE brand_id = ?",
+    )
+    .bind(brand_a)
+    .fetch_one(&env.pool)
+    .await
+    .unwrap();
+    assert_eq!(fees_after, fees_before);
+    let month = month_key(NOW);
+    let mut conn = env.pool.acquire().await.unwrap();
+    let rewards_used = rewards::brand_month_rewards(&mut conn, brand_a, &month)
+        .await
+        .unwrap();
+    drop(conn);
+    assert_eq!(rewards_used, 10_000);
+}
+
+#[tokio::test]
+async fn intelligence_trains_persists_and_reports_ml_signals() {
+    let env = Env::new().await;
+    let brand = env
+        .brand(
+            "Malt & Moss",
+            Some(("percent", 1000)),
+            Some((6_000_000, 400_000)),
+            7_500,
+            180,
+        )
+        .await;
+    let product_a = env.product(brand, "Monsoon Malabar", 90_000).await;
+    let product_b = env.product(brand, "Coorg Honey", 70_000).await;
+    let product_c = env.product(brand, "Nilgiri Green", 50_000).await;
+
+    // 10 engaged/lapsing customers buy A and B; 4 customers buy only C. The
+    // lapsing cohort stopped 75 days ago so the training labels contain both
+    // churners and retained buyers.
+    for idx in 0..10 {
+        let customer = env.customer(&format!("Regular {idx}")).await;
+        let lapsing = idx >= 5;
+        let last_offset = if lapsing { 75 } else { 5 + (idx as i64 % 3) };
+        let step = if lapsing { 15 } else { 12 };
+        for j in 0..6i64 {
+            let at = NOW - (last_offset + j * step) * DAY;
+            env.raw_purchase(customer, brand, product_a, 90_000, at)
+                .await;
+            env.raw_purchase(customer, brand, product_b, 70_000, at + 60)
+                .await;
+        }
+    }
+    for idx in 0..4 {
+        let customer = env.customer(&format!("Green {idx}")).await;
+        for j in 0..4i64 {
+            let at = NOW - (10 + j * 15) * DAY;
+            env.raw_purchase(customer, brand, product_c, 50_000, at)
+                .await;
+        }
+    }
+
+    let first = intelligence::train_and_save_model(&env.pool, brand, NOW)
+        .await
+        .unwrap();
+    assert_eq!(first.version, 1);
+    assert!(first.algorithm.contains("logistic"));
+    assert!(first.samples >= 8);
+    assert_eq!(first.weights.len(), 6);
+    assert!(first.metrics.samples_total > 0);
+
+    let second = intelligence::train_and_save_model(&env.pool, brand, NOW + 60)
+        .await
+        .unwrap();
+    assert_eq!(second.version, 2);
+    let stored: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM ml_models WHERE brand_id = ?")
+        .bind(brand)
+        .fetch_one(&env.pool)
+        .await
+        .unwrap();
+    assert_eq!(stored, 2);
+
+    let brand_model = auth::load_brand(&env.pool, brand).await.unwrap();
+    let report = intelligence::build_report(&env.pool, &brand_model, &env.cfg, NOW + 120)
+        .await
+        .unwrap();
+    assert_eq!(report.model.version, second.version);
+    assert_eq!(report.portfolio.customers, 14);
+    assert!(!report.segments.is_empty());
+    assert!(report.customers.iter().all(|c| !c.segment_key.is_empty()));
+    assert!(report.segments.iter().map(|s| s.customers).sum::<usize>() == 14);
+    assert!(report
+        .customers
+        .iter()
+        .all(|c| c.churn_probability >= 0.0 && c.churn_probability <= 1.0));
+    let lapsing_avg = report
+        .customers
+        .iter()
+        .filter(|c| {
+            c.name.starts_with("Regular") && {
+                c.name
+                    .rsplit(' ')
+                    .next()
+                    .and_then(|n| n.parse::<usize>().ok())
+                    .is_some_and(|n| n >= 5)
+            }
+        })
+        .map(|c| c.churn_probability)
+        .sum::<f64>()
+        / 5.0;
+    let active_avg = report
+        .customers
+        .iter()
+        .filter(|c| {
+            c.name.starts_with("Regular") && {
+                c.name
+                    .rsplit(' ')
+                    .next()
+                    .and_then(|n| n.parse::<usize>().ok())
+                    .is_some_and(|n| n < 5)
+            }
+        })
+        .map(|c| c.churn_probability)
+        .sum::<f64>()
+        / 5.0;
+    assert!(
+        lapsing_avg > active_avg,
+        "lapsing cohort should score higher risk ({lapsing_avg} vs {active_avg})"
+    );
+    assert!(report.budget_forecast.budget_paise == Some(6_000_000));
+    assert!(!report.budget_forecast.status.is_empty());
+    assert!(!report.product_affinity.is_empty());
+    assert!(report.product_affinity[0].lift > 1.0);
+    assert!(report.budget_forecast.days_in_month >= 28);
+
+    // The learned model is blended into the win-back sweep and persists flags.
+    let rule = GapRuleModel::new(env.cfg.churn_margin_pct);
+    let summary = winback::run_winback_check_hybrid(&env.pool, &env.cfg, &rule, NOW + 180)
+        .await
+        .unwrap();
+    assert!(summary.overdue >= 5);
+    let flags: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM overdue_flags WHERE brand_id = ?")
+        .bind(brand)
+        .fetch_one(&env.pool)
+        .await
+        .unwrap();
+    assert!(flags >= 5);
 }

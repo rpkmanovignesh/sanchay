@@ -51,7 +51,7 @@ fn spawn_daily_jobs(state: AppState) {
             let now = now_ts();
 
             let model = GapRuleModel::new(state.cfg.churn_margin_pct);
-            match winback::run_winback_check(&state.pool, &state.cfg, &model, now).await {
+            match winback::run_winback_check_hybrid(&state.pool, &state.cfg, &model, now).await {
                 Ok(summary) => tracing::info!("win-back check: {}", summary.describe()),
                 Err(err) => tracing::error!("win-back check failed: {err:#}"),
             }
@@ -60,6 +60,11 @@ fn spawn_daily_jobs(state: AppState) {
                 Ok(written) if written > 0 => tracing::info!("expired {written} credit lot(s)"),
                 Ok(_) => {}
                 Err(err) => tracing::error!("credit expiry failed: {err:#}"),
+            }
+
+            match sanchay::intelligence::retrain_all(&state.pool, now).await {
+                Ok(n) => tracing::info!("intelligence models refreshed for {n} brand(s)"),
+                Err(err) => tracing::error!("model refresh failed: {err:#}"),
             }
 
             tokio::time::sleep(Duration::from_secs(24 * 60 * 60)).await;

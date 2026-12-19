@@ -80,6 +80,83 @@ impl IssueOutcome {
     }
 }
 
+#[derive(Debug, thiserror::Error)]
+pub enum AdjustError {
+    #[error("brand not found")]
+    BrandNotFound,
+    #[error("customer not found")]
+    CustomerNotFound,
+    #[error("enter a non-zero adjustment amount")]
+    InvalidAmount,
+    #[error("adjustment cannot exceed ₹10,00,000")]
+    AmountTooLarge,
+    #[error("adjustment would make the customer's balance negative")]
+    InsufficientBalance,
+    #[error("database error: {0}")]
+    Db(#[from] sqlx::Error),
+}
+
+/// Manual goodwill adjustment (positive credit or negative debit) outside the
+/// reward budget and fee engine. Credits stay locked to the brand, the entry is
+/// append-only (`adjusted`), and a debit can never take a balance below zero.
+pub async fn adjust_credits(
+    pool: &SqlitePool,
+    brand_id: i64,
+    customer_id: i64,
+    delta_paise: i64,
+    reason: &str,
+    now: i64,
+) -> Result<i64, AdjustError> {
+    if delta_paise == 0 {
+        return Err(AdjustError::InvalidAmount);
+    }
+    if delta_paise.abs() > 100_000_000 {
+        return Err(AdjustError::AmountTooLarge);
+    }
+    let mut tx = pool.begin().await?;
+    if load_brand(&mut tx, brand_id).await?.is_none() {
+        return Err(AdjustError::BrandNotFound);
+    }
+    let exists: Option<i64> = sqlx::query_scalar("SELECT id FROM customers WHERE id = ?")
+        .bind(customer_id)
+        .fetch_optional(&mut *tx)
+        .await?;
+    if exists.is_none() {
+        return Err(AdjustError::CustomerNotFound);
+    }
+    let current = ledger::balance(&mut tx, customer_id, brand_id).await?;
+    if current + delta_paise < 0 {
+        return Err(AdjustError::InsufficientBalance);
+    }
+    let reason = reason.trim();
+    let reason = if reason.is_empty() {
+        "Manual brand adjustment".to_string()
+    } else {
+        format!(
+            "Manual adjustment: {}",
+            reason.chars().take(160).collect::<String>()
+        )
+    };
+    ledger::insert_entry(
+        &mut tx,
+        &Entry {
+            customer_id,
+            brand_id,
+            amount_paise: delta_paise,
+            kind: ledger::ADJUSTED.to_string(),
+            reason,
+            purchase_id: None,
+            expires_at: None,
+            expired_lot_id: None,
+            created_at: now,
+        },
+    )
+    .await?;
+    let balance = ledger::balance(&mut tx, customer_id, brand_id).await?;
+    tx.commit().await?;
+    Ok(balance)
+}
+
 #[derive(Debug, Clone)]
 pub struct PurchaseLogged {
     pub purchase_id: i64,

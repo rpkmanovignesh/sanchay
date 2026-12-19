@@ -61,6 +61,12 @@ Registration creates the brand account, default reward rule (5% percent) and fir
 | `POST /api/v1/manufacturer/retailers/{id}/terms` | Manufacturer | `{commission_kind, commission_value, bonus_threshold_paise?, bonus_paise?}` → `{link}`; edits apply to new sales only |
 | `POST /api/v1/manufacturer/retailers/{id}/status` | Manufacturer | `{status: "active" \| "paused"}` → `{link}`; paused links reject retailer sales |
 | `POST /api/v1/manufacturer/retailers/{id}/payout` | Manufacturer | `{reference, note?}` → `201 {payout_id, amount_paise, earnings_paid_count, reference, note}`; settles all owed earnings for that brand+retailer. `404 not_found`, `409 invitation_pending/nothing_owed`, `422 validation` |
+| `GET /api/v1/manufacturer/intelligence` | Manufacturer | Full intelligence report: `model` (algorithm, version, trained_at, samples, threshold, metrics, feature weights), `portfolio`, `customers` (per-customer churn probability, risk band, feature contributions, segment, CLV, next-purchase forecast), `segments`, `budget_forecast`, `product_affinity`, `anomalies`, `recommendations`. Loads the latest persisted model or trains one on first use |
+| `POST /api/v1/manufacturer/intelligence/retrain` | Manufacturer | Trains and persists a new versioned churn model → `{retrained: true, model: {algorithm, version, trained_at, samples, threshold, metrics}}`; writes an audit entry |
+| `GET /api/v1/manufacturer/customers` | Manufacturer | `?q=&segment=&risk=&limit=1..500` (default 100) → `{total, returned, customers: [...]}`; fields match the report's customer insights (`customer_id`, `name`, `email`, `segment`, `risk_band`, `churn_probability`, `total_spend_paise`, `balance_paise`, `predicted_next_days`, `clv_paise`, ...) |
+| `POST /api/v1/manufacturer/customers/adjust` | Manufacturer | `{customer_id, delta_paise, reason}` (positive credits, negative debits; `delta_paise: 0` or balance below zero rejected) → `{customer_id, delta_paise, balance_paise}`. `404 customer_not_found`, `422 invalid_amount/amount_too_large/insufficient_balance`. Append-only `adjusted` ledger entry, separate from reward budget and platform fees |
+| `GET /api/v1/manufacturer/fees` | Manufacturer | `{fee_bps, totals: {reward_count, reward_paise, fee_paise}, monthly: [{month, reward_count, reward_paise, fee_paise}], recent: [{created_at, created_at_iso, customer, source, reward_paise, fee_bps, fee_paise}]}` (last 24 months, latest 100 rewards) |
+| `GET /api/v1/manufacturer/audit` | Manufacturer | `?limit=1..500` (default 100) → `{entries: [{id, actor_kind, actor_id, action, summary, metadata, created_at, created_at_iso}]}` newest first, brand-scoped |
 
 Commission terms: `commission_kind` is `"percent"` (basis points, e.g. `300` = 3%, max `10000`) or `"fixed"` (paise per attributed sale, max 1,000,000,000). Optional monthly bonus requires both `bonus_threshold_paise` (1–10,000,000,000) and `bonus_paise` (1–1,000,000,000), or both zero. Retailer earnings are obligations separate from the customer reward budget and never reduce it.
 
@@ -202,6 +208,17 @@ The existing Android customer API remains compatible:
 | `GET /api/v1/brands/{id}` | Customer bearer | `{brand, balance_paise, products}` |
 | `POST /api/v1/redeem` | Customer bearer | `{brand_id, product_id, credits_paise}` → redemption result |
 | `POST /api/v1/purchases` | Manufacturer `X-Api-Key` | `{customer_email, product_id}` → `201 {purchase_id, reward_paise, fee_paise, skipped}` |
+
+## Account password changes
+
+Brand, retailer and customer web accounts can change their password from their dashboard (brand `/brand/settings`, retailer `/retailer/earnings`, customer `/wallet`). The form posts `current_password` and `new_password` to `/brand/password`, `/retailer/password` or `/account/password` respectively; the current password is verified, the policy (8–128 characters) is enforced, all existing sessions for the account are revoked, and a fresh session is issued to the browser that made the change. Brand password changes are also written to the brand audit trail.
+
+## Health and readiness
+
+| Method & path | Auth | Response |
+| --- | --- | --- |
+| `GET /healthz` | — | `200 ok` plain text liveness probe |
+| `GET /readyz` | — | `200 {status: "ready", database: "ok", schema: "ok", version}` when SQLite is reachable and all required tables exist; `503 {status: "not_ready", ...}` otherwise |
 
 ## Rate limits and content limits
 

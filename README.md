@@ -9,10 +9,11 @@ It also runs a **retailer channel**: invite retail shops by email on per-link co
 Customers get one quiet place to see balances across brands, mobile web and native Android — each brand's credits separate, never pooled, only spendable where they were earned.
 
 - **Backend:** Rust (Axum 0.8), SQLite (SQLite only — no external database server), server-rendered Askama templates, self-hosted Fraunces + Instrument Sans, light theme only.
-- **Brand desk:** professional desktop web dashboard (overview, purchases, products, win-back, settings, retailers).
+- **Brand desk:** professional desktop web dashboard (overview, purchases, products, win-back, customers, intelligence, platform fees, audit trail, settings, retailers, CSV exports).
 - **Retailer desk:** desktop web dashboard for linked shops (overview, attributed sales, earnings, payouts).
 - **Customer app:** mobile-first web app plus a native Kotlin / Jetpack Compose Android app.
 - **Security:** hashed sessions/API keys, Argon2id, strict CSP/security headers, CSRF origin checks, HTTPS enforcement, rate limiting/lockout, body limits/timeouts, and **hybrid post-quantum sealed envelopes** (`X25519 + ML-KEM-768` + XChaCha20-Poly1305) on the API.
+- **Intelligence core:** pure-Rust machine learning on each brand's purchase history — churn propensity (hybrid rule + trained logistic model), RFM k-means segmentation, CLV/next-purchase forecasts, budget run-rate forecasting, product affinity and anomaly detection — persisted per brand in SQLite.
 - **API service:** documented JSON APIs for manufacturers and retailers, plus the existing customer API, in [`docs/API.md`](docs/API.md).
 - **Deployment:** single Docker image / `docker compose`, plus GitHub Actions for backend checks and the Android debug APK.
 
@@ -62,11 +63,12 @@ Every demo account uses the password **`demo1234`**.
 
 ```
 src/
-  main.rs        entry point, daily scheduler (win-back + expiry), PQC key init
+  main.rs        entry point, daily scheduler (hybrid win-back + model refresh + expiry), PQC key init
   lib.rs         AppState (DB pool, config, rate limiter, PQC key)
   routes/
     mod.rs       security headers, CSRF guard, HTTPS redirect, rate limit, extractors
     brand.rs     brand dashboard (overview, purchases, products, settings, keys)
+    brand_intelligence.rs  intelligence, customers & adjustments, fees, audit, CSV exports
     brand_retailers.rs  brand retailer programme screens
     retailer.rs  retailer dashboard (overview, sell, earnings)
     customer.rs  customer mobile web app
@@ -78,6 +80,8 @@ src/
   ledger.rs      append-only credit ledger, balance, platform fee recording
   expiry.rs      FIFO lot expiry sweep
   churn.rs       Features, ChurnModel trait, GapRuleModel (+ unit tests)
+  intelligence.rs  trained churn model, RFM k-means, CLV, budget forecast, affinity, anomalies
+  audit.rs       append-only brand audit trail helper
   winback.rs     overdue check + automatic win-back issuance
   auth.rs        Argon2id passwords, hashed sessions/API keys, limiter, validation
   pqc.rs         hybrid X25519 + ML-KEM-768 + XChaCha20-Poly1305 seal/open
@@ -85,7 +89,7 @@ src/
   cookies.rs     dependency-free cookie + flash helpers
   money.rs       paise <-> rupee parsing/formatting (Indian grouping)
   timeutil.rs    unix-second date helpers
-migrations/      SQLite schema (0001_init, 0002_retailers, 0003_security)
+migrations/      SQLite schema (0001_init, 0002_retailers, 0003_security, 0004_intelligence_audit)
 templates/       Askama templates — landing page, brand desk, retailer desk, mobile web
 static/          app.css, self-hosted fonts, SVG mark/favicon
 docs/API.md      manufacturer, retailer, customer and PQC API reference
@@ -108,6 +112,12 @@ Dockerfile, docker-compose.yml
 - **Retailers**: invite a shop by email with per-link percent-basis-point or fixed-paise commission plus optional monthly volume bonus; edit terms for future sales, pause/resume, inspect sales/earnings, and record payouts with reference + note that settle all owed earnings for that brand+retailer.
 - **Reward settings**: percent (basis points, accepts `7.5`) or fixed (rupees) rule, monthly budget, per-customer monthly cap, fixed win-back reward, credit expiry days, and retailer programme defaults. Shows only the active API key prefix and has a **Rotate API key** button (new key shown once; old keys revoked).
 - **Win-back**: overdue customers with the model's risk score, days since last purchase, usual gap and the plain-English reason; status per customer (sent, or waiting on budget / cap / next run); table of win-back rewards sent; **Run check now** button.
+- **Intelligence**: model card (algorithm, version, training samples, AUC/accuracy/precision/recall/F1 and tuned threshold, logistic feature weights), portfolio metrics (active customers, repeat rate, average CLV, average churn risk), budget run-rate forecast, RFM segments, top-risk customers with next-purchase / CLV estimates, product affinity pairs, anomaly alerts and prioritised recommendations; **Retrain model** button.
+- **Customers**: searchable customer list with segment, churn-risk band, spend, brand balance, predicted next purchase and CLV, plus **manual credit adjustment** (credit or debit with a reason) recorded as an append-only `adjusted` ledger row — separated from the reward budget and platform fees.
+- **Platform fees**: fees owed at the configured rate (`PLATFORM_FEE_BPS`), totals, monthly breakdown with effective rate and recent fee records.
+- **Audit trail**: append-only log of consequential brand actions (settings, API keys, products, purchases, win-backs, retailer terms/status/payouts, manual adjustments, model retraining, password changes).
+- **CSV exports**: purchases, customers and platform fees (`/brand/export/{purchases,customers,fees}.csv`).
+- **Settings**: programme configuration plus **Change password** (verifies current password, revokes every other session and issues a fresh session for this browser).
 - New brand sign-up (`/brand/register`) and a 30-day session with logout.
 
 **Retailer desk**
@@ -159,7 +169,7 @@ All amounts are integer **paise** in the database and API (`125050` = ₹1,250.5
 | `winback` | automatic win-back reward | set |
 | `spent` | credits applied at redemption (negative) | null |
 | `expired` | write-off of an unspent lot (negative, `expired_lot_id` → the lot) | null |
-| `adjusted` | manual debit/credit (reserved) | null |
+| `adjusted` | manual debit/credit (append-only, reason recorded, never below zero) | null |
 
 **Balance = `SUM(amount_paise) WHERE customer_id = ? AND brand_id = ?`.** There is no stored balance to drift, and every query that moves or reads credits is keyed by the brand. That is what structurally locks credits to the brand that issued them: another brand's credits are invisible and cannot be redeemed.
 
@@ -194,7 +204,16 @@ days_since_last > median_gap_days × (1 + margin_pct / 100)
 
 The median is used so one unusual gap (a bulk shop, a holiday) does not distort the rhythm. The reason string spells it out, e.g. *"Buys about every 18 days; last purchase was 47 days ago — 261% of their usual gap, past the +25% margin (23 days)"*.
 
-**Stage 2 — a learned model:** the engine depends only on the `ChurnModel` trait (`fn assess(&self, &Features) -> Assessment`). A gradient-boosted model (for example XGBoost trained on labelled churn outcomes from `purchases`: features above plus recency/frequency/monetary aggregates) can replace `GapRuleModel` in `main.rs` and `routes/brand.rs`, returning a probability turned into `overdue` plus a human-readable reason using the top contributing features. Nothing else in the engine changes. The integration test `churn_model_is_swappable` exercises this seam with a custom model.
+**Stage 2 — the learned layer (`src/intelligence.rs`):** in addition to the rule seam (`ChurnModel` trait), every brand gets a persisted machine-learning pipeline in pure Rust:
+
+- **Churn propensity:** an L2-regularised logistic regression trained on historical snapshots built from `purchases` (recency pressure, frequency, spend trend, basket size, rhythm irregularity), with a time-ordered holdout, F1-tuned decision threshold and per-feature contributions. Models are versioned in `ml_models` with metrics (AUC, accuracy, precision, recall, F1) and reloaded on demand; cold starts train synchronously and fall back to a rule prior when history is too thin.
+- **Hybrid win-back:** `winback::run_winback_check_hybrid` combines the gap-rule floor with the learned probability so rising-risk customers can be flagged before the fixed margin is crossed; the daily job also retrains every brand's model.
+- **Segmentation:** k-means over normalised RFM (recency, frequency, monetary) values with deterministic initialisation and plain-language segment names.
+- **Forecasting:** next-purchase timing and customer lifetime value per customer; brand budget run-rate with trailing 7-day average and linear-regression month-end projection.
+- **Product affinity:** association rules (support, confidence, lift) between products bought in the same basket window.
+- **Anomaly detection:** median-based order-value outliers, purchase bursts and retailer sales spikes.
+
+The integration tests cover model training/persistence/versioning, learned churn discrimination, hybrid win-back flagging, manual adjustments and the rule-model swap seam.
 
 ---
 
@@ -216,7 +235,7 @@ Base URL `http://localhost:8080`. Requests and responses are JSON. Errors look l
 
 **Manufacturer & retailer API service:**
 
-- Manufacturer: `/api/v1/manufacturer/auth/{register,login}`, `/me`, `/overview`, `/products`, `/products/{id}/toggle`, `/purchases`, `/retailers`, `/retailers/invite`, `/retailers/{id}`, `/retailers/{id}/{terms,status,payout}`, `/keys`, `/keys/{id}/revoke`.
+- Manufacturer: `/api/v1/manufacturer/auth/{register,login}`, `/me`, `/overview`, `/products`, `/products/{id}/toggle`, `/purchases`, `/retailers`, `/retailers/invite`, `/retailers/{id}`, `/retailers/{id}/{terms,status,payout}`, `/intelligence`, `/intelligence/retrain`, `/customers`, `/customers/adjust`, `/fees`, `/audit`, `/keys`, `/keys/{id}/revoke`.
 - Retailer: `/api/v1/retailer/auth/{register,login}`, `/me`, `/overview`, `/brands`, `/sales`, `/earnings`, `/payouts`, `/keys`, `/keys/{id}/revoke`.
 - Post-quantum: `GET /api/v1/security/pqc` publishes the hybrid `X25519 + ML-KEM-768` public key; optional sealed request/response envelopes are described in `docs/API.md`.
 
@@ -242,7 +261,7 @@ curl -s -X POST localhost:8080/api/v1/purchases \
 curl -s localhost:8080/api/v1/security/pqc | jq '{algorithm, aead, key_id}
 ```
 
-`GET /healthz` returns `ok` for load balancers and container health checks. `GET /.well-known/security.txt` points at the private disclosure channel in `SECURITY.md`.
+`GET /healthz` returns `ok` for load balancers and container liveness checks; `GET /readyz` is a deep readiness probe that verifies SQLite connectivity and the presence of the required schema tables, returning `503` with JSON details when not ready. `GET /.well-known/security.txt` points at the private disclosure channel in `SECURITY.md`.
 
 ---
 
@@ -252,9 +271,9 @@ curl -s localhost:8080/api/v1/security/pqc | jq '{algorithm, aead, key_id}
 cargo test
 ```
 
-- Unit tests in `src/churn.rs` (median gap, minimum history, margin boundary), `src/money.rs` (paise/rupee parsing, Indian grouping, fees), `src/retailers.rs` (commission/bonus math and terms validation) and `src/pqc.rs` (hybrid envelope round-trip, AAD/context tampering, key persistence and ephemeral response sealing).
-- `tests/integration.rs` runs against fresh temporary SQLite databases with all migrations and covers: reward + fee + balance + expiry, brand locking and redemption validation, budget exhaustion, per-customer monthly cap and reset, win-back dedupe/reward cycles, budget-blocked win-back retry, FIFO expiry with partial spends and idempotency, custom `ChurnModel`, retailer invitations/activation, percent & fixed commissions, terms edits, paused/unlinked sales, monthly volume bonus, payouts, and skipped-reward attribution.
-- `tests/security_api.rs` exercises the real Axum router: security headers/HSTS, CSRF origin/rejection, oversized-body limit, login lockout and validation, hashed API keys & sessions at rest, PQC public key publication and sealed request/response round-trip (plus replay/response-key failures), and the full manufacturer→invite→retailer registration→sale→commission→payout flow with cross-principal scoping checks.
+- Unit tests in `src/churn.rs` (median gap, minimum history, margin boundary), `src/intelligence.rs` (logistic learning, fallback artifact, RFM segmentation, median), `src/money.rs` (paise/rupee parsing, Indian grouping, fees), `src/retailers.rs` (commission/bonus math and terms validation) and `src/pqc.rs` (hybrid envelope round-trip, AAD/context tampering, key persistence and ephemeral response sealing).
+- `tests/integration.rs` runs against fresh temporary SQLite databases with all migrations and covers: reward + fee + balance + expiry, brand locking and redemption validation, budget exhaustion, per-customer monthly cap and reset, win-back dedupe/reward cycles, budget-blocked win-back retry, FIFO expiry with partial spends and idempotency, custom `ChurnModel`, manual credit adjustment scoping/budget separation, intelligence model training/persistence/forecasting/hybrid win-back, retailer invitations/activation, percent & fixed commissions, terms edits, paused/unlinked sales, monthly volume bonus, payouts, and skipped-reward attribution.
+- `tests/security_api.rs` exercises the real Axum router: security headers/HSTS, CSRF origin/rejection, oversized-body limit, login lockout and validation, hashed API keys & sessions at rest, PQC public key publication and sealed request/response round-trip (plus replay/response-key failures), the full manufacturer→invite→retailer registration→sale→commission→payout flow with cross-principal scoping checks, `/readyz`, new intelligence/customers/fees/audit APIs, brand dashboard screens and CSV exports, and password change with session revocation.
 
 CI (`.github/workflows/ci.yml`) runs `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings` and `cargo test --all` on every push and pull request.
 
@@ -323,12 +342,13 @@ The debug build's API base URL is `http://10.0.2.2:8080/` (host machine as seen 
 
 ## Scope and limitations
 
-This is an MVP, deliberately narrow:
+The production feature set is complete for the locked platform scope; these boundaries are deliberate:
 
-- **No QR codes or claim codes.** Purchases are logged in the brand desk form, via `POST /api/v1/purchases` with a per-brand API key, or by a customer redeeming credits.
+- **No QR codes or claim codes.** Purchases are logged in the brand desk form, via `POST /api/v1/purchases` with a per-brand API key, retailer attributed sales, or by a customer redeeming credits.
 - Discounts/percent-off redemptions are not modelled — credits are rupee-denominated and applied against a product's price, with any remainder paid by card.
-- Platform fees are **recorded as owed** per reward; there is no payment collection, invoicing or settlement flow, and no admin console across brands.
+- Platform fees are **recorded as owed** per reward and exposed in the brand desk and API; there is no payment collection, invoicing or settlement gateway, and no cross-brand admin console.
 - A custom win-back amount is fixed per brand (not per customer or band); the win-back reward is one per overdue stretch, issued while budget and caps allow.
-- No email/SMS delivery: brand notices appear on the brand desk inbox.
-- Access control is single-user per brand account (no team roles); there is no password reset flow.
+- No email/SMS delivery: brand notices appear on the brand desk inbox. Password changes are available for brands, retailers and customers, but email-based password recovery requires an email provider.
+- Access control is single-user per brand account (no team roles).
 - Android ships as a debug APK built in CI, not a signed Play Store release.
+- On serverless hosts with an ephemeral filesystem (such as the current Vercel demo), SQLite is not durable across instances — use the Docker image with a persistent `/data` volume or attach persistent storage for production data.

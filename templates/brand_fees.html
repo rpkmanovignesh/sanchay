@@ -1,0 +1,83 @@
+{% extends "brand_base.html" %}
+{% block title %}Platform fees{% endblock %}
+{% block content %}
+<header class="page-head">
+  <div>
+    <p class="overline">Billing statement</p>
+    <h1 class="display">Platform <em>fees</em></h1>
+    <p class="lede">A platform fee of {{ fee_rate }} is recorded on every reward you issue. Fees are tracked here for settlement and are never deducted from your customer reward budget.</p>
+  </div>
+  <div class="head-actions">
+    <a class="btn btn-quiet" href="/brand/export/fees.csv">Export fees CSV</a>
+  </div>
+</header>
+
+<section class="stat-strip">
+  <div><span class="overline">Fee rate</span><strong>{{ fee_rate }}</strong><em>of each issued reward</em></div>
+  <div><span class="overline">Rewards issued (all time)</span><strong>{{ total_rewards }}</strong><em>{{ total_count }} reward events</em></div>
+  <div><span class="overline">Platform fees recorded</span><strong>{{ total_fees }}</strong><em>billed separately from budget</em></div>
+</section>
+
+<section class="stack">
+  <article class="card table-card">
+    <div class="card-head">
+      <div>
+        <p class="overline">By month</p>
+        <h2 class="card-title">Monthly fee statement</h2>
+      </div>
+      <span class="muted small">last 24 months</span>
+    </div>
+    {% if has_monthly %}
+    <div class="table-scroll">
+      <table class="ledger">
+        <thead><tr><th>Month</th><th class="num">Rewards issued</th><th class="num">Reward value</th><th class="num">Platform fee</th><th class="num">Effective rate</th></tr></thead>
+        <tbody>
+          {% for m in monthly %}
+          <tr>
+            <td><strong>{{ m.month }}</strong></td>
+            <td class="num">{{ m.count }}</td>
+            <td class="num">{{ m.rewards }}</td>
+            <td class="num"><span class="credit">{{ m.fees }}</span></td>
+            <td class="num muted">{{ m.effective_rate }}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% else %}
+    <p class="empty">No platform fees have been recorded yet. Fees appear when rewards are issued to customers.</p>
+    {% endif %}
+  </article>
+
+  <article class="card table-card">
+    <div class="card-head">
+      <div>
+        <p class="overline">Line items</p>
+        <h2 class="card-title">Recent fee events</h2>
+      </div>
+      <span class="muted small">latest 40</span>
+    </div>
+    {% if has_recent %}
+    <div class="table-scroll">
+      <table class="ledger">
+        <thead><tr><th>When</th><th>Customer</th><th>Source</th><th class="num">Reward</th><th class="num">Fee rate</th><th class="num">Fee</th></tr></thead>
+        <tbody>
+          {% for r in recent %}
+          <tr>
+            <td class="muted nowrap">{{ r.when }}</td>
+            <td>{{ r.customer }}</td>
+            <td>{{ r.source }}</td>
+            <td class="num">{{ r.reward }}</td>
+            <td class="num muted">{{ r.rate }}</td>
+            <td class="num">{{ r.fee }}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% else %}
+    <p class="empty">No fee events yet.</p>
+    {% endif %}
+  </article>
+</section>
+{% endblock %}

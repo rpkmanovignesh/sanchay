@@ -1,6 +1,7 @@
 pub mod api;
 pub mod api_service;
 pub mod brand;
+pub mod brand_intelligence;
 pub mod brand_retailers;
 pub mod customer;
 pub mod retailer;
@@ -484,6 +485,37 @@ async fn health() -> &'static str {
     "ok"
 }
 
+/// Deep readiness probe: verifies the SQLite connection and schema.
+async fn ready(State(state): State<AppState>) -> Response {
+    let db_ok = sqlx::query_scalar::<_, i64>("SELECT 1")
+        .fetch_one(&state.pool)
+        .await
+        .is_ok();
+    let schema_ok = sqlx::query_scalar::<_, i64>(
+        "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name IN ('brands','customers','purchases','ledger','ml_models','audit_logs')",
+    )
+    .fetch_one(&state.pool)
+    .await
+    .map(|count| count >= 6)
+    .unwrap_or(false);
+    let ready = db_ok && schema_ok;
+    let status = if ready {
+        StatusCode::OK
+    } else {
+        StatusCode::SERVICE_UNAVAILABLE
+    };
+    (
+        status,
+        Json(json!({
+            "status": if ready { "ready" } else { "not_ready" },
+            "database": if db_ok { "ok" } else { "unavailable" },
+            "schema": if schema_ok { "ok" } else { "incomplete" },
+            "version": env!("CARGO_PKG_VERSION"),
+        })),
+    )
+        .into_response()
+}
+
 async fn manufacturers_entry() -> Redirect {
     Redirect::to("/#manufacturers")
 }
@@ -528,12 +560,14 @@ pub fn app(state: AppState) -> Router {
     let https_state = state.clone();
     Router::new()
         .merge(brand::router())
+        .merge(brand_intelligence::router())
         .merge(brand_retailers::router())
         .merge(customer::router())
         .merge(retailer::router())
         .merge(api::router(&state))
         .merge(api_service::router(&state))
         .route("/healthz", get(health))
+        .route("/readyz", get(ready))
         .route("/", get(root))
         .route("/manufacturers", get(manufacturers_entry))
         .route("/retailers", get(retailers_entry))

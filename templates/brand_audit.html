@@ -1,0 +1,42 @@
+{% extends "brand_base.html" %}
+{% block title %}Audit trail{% endblock %}
+{% block content %}
+<header class="page-head">
+  <div>
+    <p class="overline">Accountability</p>
+    <h1 class="display">Audit <em>trail</em></h1>
+    <p class="lede">An append-only record of consequential actions on your brand account — settings changes, API key rotation, retailer terms, payouts, manual credit adjustments, win-back runs and model retraining.</p>
+  </div>
+</header>
+
+<section class="stack">
+  <article class="card table-card">
+    <div class="card-head">
+      <div>
+        <p class="overline">Latest activity</p>
+        <h2 class="card-title">Recorded events</h2>
+      </div>
+      <span class="muted small">latest 100</span>
+    </div>
+    {% if has_entries %}
+    <div class="table-scroll">
+      <table class="ledger">
+        <thead><tr><th>When</th><th>Actor</th><th>Action</th><th>Summary</th></tr></thead>
+        <tbody>
+          {% for e in entries %}
+          <tr>
+            <td class="muted nowrap">{{ e.when }}</td>
+            <td>{{ e.actor }}</td>
+            <td><span class="pill pill-muted">{{ e.action }}</span></td>
+            <td>{{ e.summary }}{% if e.has_metadata %}<br><code class="audit-meta">{{ e.metadata }}</code>{% endif %}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% else %}
+    <p class="empty">No audit events recorded yet. Actions such as saving settings, rotating API keys or posting manual adjustments will appear here.</p>
+    {% endif %}
+  </article>
+</section>
+{% endblock %}

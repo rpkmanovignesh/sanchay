@@ -95,6 +95,24 @@
       {% endif %}
     </article>
 
+    <article class="card">
+      <p class="overline">Account security</p>
+      <h2 class="card-title">Change password</h2>
+      <p class="caption">Changing your password signs out every other session for this retailer account.</p>
+      <form method="post" action="/retailer/password" class="stack">
+        <label class="field">
+          <span>Current password</span>
+          <input class="input" type="password" name="current_password" required autocomplete="current-password">
+        </label>
+        <label class="field">
+          <span>New password</span>
+          <input class="input" type="password" name="new_password" required minlength="8" autocomplete="new-password">
+          <span class="hint">At least 8 characters.</span>
+        </label>
+        <div><button type="submit" class="btn btn-quiet">Update password</button></div>
+      </form>
+    </article>
+
     <article class="card quiet-card">
       <p class="overline">How payouts work</p>
       <p class="caption">A brand records a payout when it settles everything currently owed on that brand link. The payout marks those earnings paid and stores the bank reference or transfer note. Sanchay is the record of what is owed and paid — it never moves money itself.</p>

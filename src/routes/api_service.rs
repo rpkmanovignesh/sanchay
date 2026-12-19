@@ -18,11 +18,13 @@ use serde_json::{json, Value};
 use sqlx::FromRow;
 
 use super::{bearer_token, json_error, AppError};
+use crate::audit;
 use crate::auth;
+use crate::intelligence;
 use crate::models::{Brand, Retailer};
 use crate::pqc;
 use crate::retailers::{self, RetailerError, RetailerTerms};
-use crate::rewards::{self, IssueOutcome};
+use crate::rewards::{self, AdjustError, IssueOutcome};
 use crate::timeutil::{iso, month_key, now_ts};
 use crate::AppState;
 
@@ -80,6 +82,18 @@ pub fn router(state: &AppState) -> Router<AppState> {
             "/api/v1/manufacturer/retailers/{id}/payout",
             post(mfr_retailer_payout),
         )
+        .route("/api/v1/manufacturer/intelligence", get(mfr_intelligence))
+        .route(
+            "/api/v1/manufacturer/intelligence/retrain",
+            post(mfr_intelligence_retrain),
+        )
+        .route("/api/v1/manufacturer/customers", get(mfr_customers_list))
+        .route(
+            "/api/v1/manufacturer/customers/adjust",
+            post(mfr_customers_adjust),
+        )
+        .route("/api/v1/manufacturer/fees", get(mfr_fees_list))
+        .route("/api/v1/manufacturer/audit", get(mfr_audit_list))
         // Retailer auth + keys
         .route("/api/v1/retailer/auth/register", post(ret_register))
         .route("/api/v1/retailer/auth/login", post(ret_login))
@@ -2193,4 +2207,284 @@ async fn ret_payouts_list(
 ) -> Result<Response, AppError> {
     let payouts = retailer_payouts_json(&state.pool, retailer.id, q.limit(50)).await?;
     Ok(Json(json!({ "payouts": payouts })).into_response())
+}
+
+// ---------------------------------------------------------------------------
+// Manufacturer: intelligence, customers, adjustments, fees, audit
+// ---------------------------------------------------------------------------
+
+async fn mfr_intelligence(
+    State(state): State<AppState>,
+    ApiManufacturer(brand): ApiManufacturer,
+) -> Result<Response, AppError> {
+    let report = intelligence::build_report(&state.pool, &brand, &state.cfg, now_ts()).await?;
+    Ok(Json(report).into_response())
+}
+
+async fn mfr_intelligence_retrain(
+    State(state): State<AppState>,
+    ApiManufacturer(brand): ApiManufacturer,
+) -> Result<Response, AppError> {
+    let now = now_ts();
+    let artifact = intelligence::train_and_save_model(&state.pool, brand.id, now).await?;
+    let _ = audit::record(
+        &state.pool,
+        brand.id,
+        "brand",
+        brand.id,
+        "model_retrained",
+        &format!(
+            "Churn model retrained via API (v{}, {} training snapshots)",
+            artifact.version, artifact.samples
+        ),
+        Some(json!({"version": artifact.version, "samples": artifact.samples})),
+    )
+    .await;
+    Ok(Json(json!({
+        "retrained": true,
+        "model": {
+            "algorithm": artifact.algorithm,
+            "version": artifact.version,
+            "trained_at": artifact.trained_at,
+            "samples": artifact.samples,
+            "threshold": artifact.threshold,
+            "metrics": artifact.metrics,
+        }
+    }))
+    .into_response())
+}
+
+#[derive(Deserialize, Default)]
+struct CustomerQuery {
+    #[serde(default)]
+    q: Option<String>,
+    #[serde(default)]
+    limit: Option<i64>,
+    #[serde(default)]
+    segment: Option<String>,
+    #[serde(default)]
+    risk: Option<String>,
+}
+
+async fn mfr_customers_list(
+    State(state): State<AppState>,
+    ApiManufacturer(brand): ApiManufacturer,
+    Query(query): Query<CustomerQuery>,
+) -> Result<Response, AppError> {
+    let report = intelligence::build_report(&state.pool, &brand, &state.cfg, now_ts()).await?;
+    let needle = query.q.unwrap_or_default().trim().to_lowercase();
+    let segment = query.segment.unwrap_or_default().trim().to_lowercase();
+    let risk = query.risk.unwrap_or_default().trim().to_lowercase();
+    let limit = query.limit.unwrap_or(100).clamp(1, 500) as usize;
+    let total = report.customers.len();
+    let filtered: Vec<_> = report
+        .customers
+        .into_iter()
+        .filter(|c| {
+            (needle.is_empty()
+                || c.name.to_lowercase().contains(&needle)
+                || c.email.to_lowercase().contains(&needle)
+                || c.segment.to_lowercase().contains(&needle))
+                && (segment.is_empty()
+                    || c.segment_key.to_lowercase() == segment
+                    || c.segment.to_lowercase().contains(&segment))
+                && (risk.is_empty() || c.risk_band.to_lowercase() == risk)
+        })
+        .take(limit)
+        .collect();
+    Ok(Json(json!({
+        "total": total,
+        "returned": filtered.len(),
+        "customers": filtered,
+    }))
+    .into_response())
+}
+
+#[derive(Deserialize)]
+struct AdjustReq {
+    customer_id: i64,
+    #[serde(default)]
+    delta_paise: Option<i64>,
+    #[serde(default)]
+    amount_paise: Option<i64>,
+    #[serde(default)]
+    reason: Option<String>,
+}
+
+async fn mfr_customers_adjust(
+    State(state): State<AppState>,
+    ApiManufacturer(brand): ApiManufacturer,
+    Json(req): Json<AdjustReq>,
+) -> Result<Response, AppError> {
+    let delta = req.delta_paise.or(req.amount_paise).unwrap_or(0);
+    let reason = req.reason.unwrap_or_default();
+    match rewards::adjust_credits(
+        &state.pool,
+        brand.id,
+        req.customer_id,
+        delta,
+        &reason,
+        now_ts(),
+    )
+    .await
+    {
+        Ok(balance) => {
+            let customer_name: Option<String> =
+                sqlx::query_scalar("SELECT name FROM customers WHERE id = ?")
+                    .bind(req.customer_id)
+                    .fetch_optional(&state.pool)
+                    .await?;
+            let who = customer_name.unwrap_or_else(|| "customer".to_string());
+            let _ = audit::record(
+                &state.pool,
+                brand.id,
+                "brand",
+                brand.id,
+                "manual_adjustment",
+                &format!(
+                    "{} {} credit for {} via API — {}",
+                    if delta > 0 { "Issued" } else { "Debited" },
+                    crate::money::format_paise(delta.abs()),
+                    who,
+                    reason.trim()
+                ),
+                Some(json!({
+                    "customer_id": req.customer_id,
+                    "delta_paise": delta,
+                    "reason": reason.trim(),
+                    "balance_after_paise": balance,
+                    "source": "api"
+                })),
+            )
+            .await;
+            Ok(Json(json!({
+                "customer_id": req.customer_id,
+                "delta_paise": delta,
+                "balance_paise": balance,
+            }))
+            .into_response())
+        }
+        Err(AdjustError::CustomerNotFound) | Err(AdjustError::BrandNotFound) => Ok(json_error(
+            StatusCode::NOT_FOUND,
+            "customer_not_found",
+            "Customer not found",
+        )),
+        Err(AdjustError::InvalidAmount) => Ok(json_error(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "invalid_amount",
+            "delta_paise must be a non-zero integer",
+        )),
+        Err(AdjustError::AmountTooLarge) => Ok(json_error(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "amount_too_large",
+            "Adjustment cannot exceed ₹10,00,000",
+        )),
+        Err(AdjustError::InsufficientBalance) => Ok(json_error(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "insufficient_balance",
+            "Adjustment would make the customer's balance negative",
+        )),
+        Err(AdjustError::Db(err)) => Err(AppError(err.into())),
+    }
+}
+
+async fn mfr_fees_list(
+    State(state): State<AppState>,
+    ApiManufacturer(brand): ApiManufacturer,
+) -> Result<Response, AppError> {
+    let (total_count, total_rewards, total_fees): (i64, i64, i64) = sqlx::query_as(
+        "SELECT COUNT(*), COALESCE(SUM(reward_paise), 0), COALESCE(SUM(fee_paise), 0)
+         FROM platform_fees WHERE brand_id = ?",
+    )
+    .bind(brand.id)
+    .fetch_one(&state.pool)
+    .await?;
+    let monthly_rows: Vec<(String, i64, i64, i64)> = sqlx::query_as(
+        "SELECT strftime('%Y-%m', created_at, 'unixepoch') AS ym,
+                COUNT(*), COALESCE(SUM(reward_paise), 0), COALESCE(SUM(fee_paise), 0)
+         FROM platform_fees WHERE brand_id = ?
+         GROUP BY ym ORDER BY ym DESC LIMIT 24",
+    )
+    .bind(brand.id)
+    .fetch_all(&state.pool)
+    .await?;
+    let monthly: Vec<Value> = monthly_rows
+        .into_iter()
+        .map(|(month, count, rewards, fees)| {
+            json!({
+                "month": month,
+                "reward_count": count,
+                "reward_paise": rewards,
+                "fee_paise": fees,
+            })
+        })
+        .collect();
+    let recent_rows: Vec<(i64, String, String, i64, i64, i64)> = sqlx::query_as(
+        "SELECT f.created_at, COALESCE(c.name, '—'),
+                COALESCE(pr.name, CASE l.kind WHEN 'winback' THEN 'Win-back reward' ELSE l.reason END),
+                f.reward_paise, f.fee_bps, f.fee_paise
+         FROM platform_fees f
+         JOIN ledger l ON l.id = f.ledger_id
+         LEFT JOIN purchases p ON p.id = l.purchase_id
+         LEFT JOIN customers c ON c.id = l.customer_id
+         LEFT JOIN products pr ON pr.id = p.product_id
+         WHERE f.brand_id = ?
+         ORDER BY f.created_at DESC, f.id DESC LIMIT 100",
+    )
+    .bind(brand.id)
+    .fetch_all(&state.pool)
+    .await?;
+    let recent: Vec<Value> = recent_rows
+        .into_iter()
+        .map(|(at, customer, source, reward, bps, fee)| {
+            json!({
+                "created_at": at,
+                "created_at_iso": iso(at),
+                "customer": customer,
+                "source": source,
+                "reward_paise": reward,
+                "fee_bps": bps,
+                "fee_paise": fee,
+            })
+        })
+        .collect();
+    Ok(Json(json!({
+        "fee_bps": state.cfg.platform_fee_bps,
+        "totals": {
+            "reward_count": total_count,
+            "reward_paise": total_rewards,
+            "fee_paise": total_fees,
+        },
+        "monthly": monthly,
+        "recent": recent,
+    }))
+    .into_response())
+}
+
+async fn mfr_audit_list(
+    State(state): State<AppState>,
+    ApiManufacturer(brand): ApiManufacturer,
+    Query(query): Query<LimitQuery>,
+) -> Result<Response, AppError> {
+    let entries = audit::list_for_brand(&state.pool, brand.id, query.limit(100)).await?;
+    let entries: Vec<Value> = entries
+        .into_iter()
+        .map(|e| {
+            let metadata: Option<Value> = e
+                .metadata_json
+                .as_deref()
+                .and_then(|raw| serde_json::from_str(raw).ok());
+            json!({
+                "id": e.id,
+                "actor_kind": e.actor_kind,
+                "actor_id": e.actor_id,
+                "action": e.action,
+                "summary": e.summary,
+                "metadata": metadata,
+                "created_at": e.created_at,
+                "created_at_iso": iso(e.created_at),
+            })
+        })
+        .collect();
+    Ok(Json(json!({ "entries": entries })).into_response())
 }

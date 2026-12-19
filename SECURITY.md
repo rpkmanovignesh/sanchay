@@ -17,6 +17,8 @@ Please report suspected vulnerabilities privately through GitHub Security Adviso
 - **API keys** are random `sk_brand_…` / `sk_ret_…` keys. Only a domain-separated SHA-256 digest (`api_keys.key_hash`) and a display prefix (`api_keys.key_prefix`) are stored. The plaintext is returned once at creation/rotation/registration and never displayed again. Legacy plaintext `brands.api_key` values are converted to hashes on startup and the legacy column is overwritten with a sentinel.
 - **Login protections**: per-IP buckets, per-account lockout (5 attempts / 15 minutes), and a dummy Argon2 verification when an account does not exist so response timing does not reveal registered emails.
 - **Cookies** are `HttpOnly`, `SameSite=Lax`, `Path=/`, and gain `Secure` when `COOKIE_SECURE=true`.
+- **Password changes** verify the current password with Argon2id, enforce the password policy, store a fresh salted hash and revoke every existing session for that account; the browser making the change receives a new session. Brand password changes are recorded in the audit trail.
+- **Audit trail** (`audit_logs`) is append-only and brand-scoped: settings, API-key rotations, product changes, purchases, win-back runs, retailer terms/status/payouts, manual credit adjustments, model retraining and password changes are recorded with actor, summary and metadata.
 - **CSRF**: state-changing browser requests are checked against `Sec-Fetch-Site`, `Origin` and `Referer`; cross-site requests are rejected. JSON APIs accept bearer/header credentials rather than cookies, so cookie-authenticated browser contexts cannot be abused cross-origin.
 - **Authorization**: API keys are scoped to principal kind (`brand` or `retailer`). Queries always constrain brand/retailer ownership by the authenticated principal id (`brand_id = ? AND id = ?`, `retailer_id = ?`), and credits are locked to the issuing brand in the ledger.
 
@@ -39,6 +41,7 @@ Additional controls:
 - IP rate limits (600/min API, 60/min auth, 1200/min web) plus account login buckets.
 - SQLite runs with `secure_delete=ON` so deleted secrets/pages are overwritten, foreign keys enabled and WAL mode.
 - All SQL uses bound parameters; templates use Askama auto-escaping.
+- `GET /readyz` is an unauthenticated deep readiness probe that verifies SQLite connectivity and required schema tables without exposing data; `GET /healthz` remains a lightweight liveness probe.
 
 ## Post-quantum cryptography (PQC)
 

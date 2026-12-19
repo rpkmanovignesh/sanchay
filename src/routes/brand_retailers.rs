@@ -8,9 +8,11 @@ use axum::response::Response;
 use axum::routing::{get, post};
 use axum::{Form, Router};
 use serde::Deserialize;
+use serde_json::json;
 use sqlx::{FromRow, SqliteConnection, SqlitePool};
 
 use super::{AppError, BrandUser};
+use crate::audit;
 use crate::auth;
 use crate::cookies;
 use crate::models::Brand;
@@ -320,6 +322,19 @@ async fn invite_submit(
                     "Invitation saved for {email}. It activates automatically when they register a retailer account with this email."
                 )
             };
+            let _ = audit::record(
+                &state.pool,
+                brand.id,
+                "brand",
+                brand.id,
+                "retailer_invited",
+                &format!(
+                    "Invited retailer {email} ({})",
+                    retailers::commission_label(&terms.kind, terms.value)
+                ),
+                Some(json!({"email": email, "linked_now": outcome.linked_now})),
+            )
+            .await;
             Ok(flash_redirect(&state, "/brand/retailers", &message))
         }
         Err(RetailerError::AlreadyLinked) => {
@@ -760,6 +775,20 @@ async fn terms_submit(
 
     let updated = retailers::update_terms(&state.pool, brand.id, id, &terms, now_ts()).await?;
     let message = if updated {
+        let _ = audit::record(
+            &state.pool,
+            brand.id,
+            "brand",
+            brand.id,
+            "retailer_terms_updated",
+            &format!(
+                "Updated retailer terms for {} ({})",
+                link.invited_email,
+                retailers::commission_label(&terms.kind, terms.value)
+            ),
+            Some(json!({"link_id": id, "commission_kind": terms.kind, "commission_value": terms.value})),
+        )
+        .await;
         format!("Terms updated for {}.", link.invited_email)
     } else {
         "That retailer link was not found.".to_string()
@@ -792,6 +821,21 @@ async fn status_submit(
     };
     let changed = retailers::set_paused(&state.pool, brand.id, id, pause, now_ts()).await?;
     if changed {
+        let summary = if pause {
+            format!("Paused retailer link #{id}")
+        } else {
+            format!("Resumed retailer link #{id}")
+        };
+        let _ = audit::record(
+            &state.pool,
+            brand.id,
+            "brand",
+            brand.id,
+            "retailer_status_changed",
+            &summary,
+            Some(json!({"link_id": id, "paused": pause})),
+        )
+        .await;
         let message = if pause {
             "Retailer paused — they can't log sales until you resume the link."
         } else {
@@ -881,6 +925,25 @@ async fn payout_submit(
                 rec.earnings_count,
                 if rec.earnings_count == 1 { "" } else { "s" }
             );
+            let _ = audit::record(
+                &state.pool,
+                brand.id,
+                "brand",
+                brand.id,
+                "retailer_payout_recorded",
+                &format!(
+                    "Recorded payout {} to {} (ref {reference})",
+                    format_paise(rec.amount_paise),
+                    link.invited_email
+                ),
+                Some(json!({
+                    "link_id": id,
+                    "amount_paise": rec.amount_paise,
+                    "earnings_count": rec.earnings_count,
+                    "reference": reference,
+                })),
+            )
+            .await;
             Ok(flash_redirect(&state, &target, &message))
         }
         Err(RetailerError::NothingOwed) => Ok(flash_redirect(

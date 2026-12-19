@@ -8,8 +8,10 @@ use axum::response::{IntoResponse, Redirect, Response};
 use axum::routing::{get, post};
 use axum::{Form, Router};
 use serde::Deserialize;
+use serde_json::json;
 
 use super::{AppError, BrandUser};
+use crate::audit;
 use crate::auth;
 use crate::churn::GapRuleModel;
 use crate::cookies;
@@ -34,6 +36,7 @@ pub fn router() -> Router<AppState> {
         .route("/brand/products/{id}/toggle", post(toggle_product))
         .route("/brand/settings", get(settings_page).post(save_settings))
         .route("/brand/api-key/rotate", post(rotate_api_key))
+        .route("/brand/password", post(change_password_submit))
         .route(
             "/brand/purchases",
             get(purchases_page).post(log_purchase_submit),
@@ -657,6 +660,16 @@ async fn add_product(
     .bind(now_ts())
     .execute(&state.pool)
     .await?;
+    let _ = audit::record(
+        &state.pool,
+        brand.id,
+        "brand",
+        brand.id,
+        "product_added",
+        &format!("Added product {name} at {}", format_paise(price)),
+        Some(json!({"name": name, "price_paise": price})),
+    )
+    .await;
 
     Ok(flash_redirect(
         &state,
@@ -680,6 +693,23 @@ async fn toggle_product(
     let message = if res.rows_affected() == 0 {
         "That product was not found."
     } else {
+        let name: Option<String> =
+            sqlx::query_scalar("SELECT name FROM products WHERE id = ? AND brand_id = ?")
+                .bind(id)
+                .bind(brand.id)
+                .fetch_optional(&state.pool)
+                .await?;
+        let label = name.unwrap_or_else(|| format!("Product #{id}"));
+        let _ = audit::record(
+            &state.pool,
+            brand.id,
+            "brand",
+            brand.id,
+            "product_toggled",
+            &format!("Toggled availability for {label}"),
+            Some(json!({"product_id": id})),
+        )
+        .await;
         "Product availability updated."
     };
     Ok(flash_redirect(&state, "/brand/products", message))
@@ -861,6 +891,16 @@ async fn rotate_api_key(
         .execute(&mut *tx)
         .await?;
     tx.commit().await?;
+    let _ = audit::record(
+        &state.pool,
+        brand.id,
+        "brand",
+        brand.id,
+        "api_key_rotated",
+        &format!("Rotated API key (new prefix {})", created.prefix),
+        Some(json!({"prefix": created.prefix})),
+    )
+    .await;
     Ok(flash_redirect(
         &state,
         "/brand/settings",
@@ -869,6 +909,67 @@ async fn rotate_api_key(
             created.key
         ),
     ))
+}
+
+#[derive(Deserialize)]
+struct PasswordForm {
+    current_password: String,
+    new_password: String,
+}
+
+async fn change_password_submit(
+    State(state): State<AppState>,
+    BrandUser(brand): BrandUser,
+    Form(form): Form<PasswordForm>,
+) -> Result<Response, AppError> {
+    match auth::change_password(
+        &state.pool,
+        "brand",
+        brand.id,
+        &form.current_password,
+        &form.new_password,
+    )
+    .await
+    {
+        Ok(()) => {
+            let _ = audit::record(
+                &state.pool,
+                brand.id,
+                "brand",
+                brand.id,
+                "password_changed",
+                "Brand account password changed; all previous sessions were signed out",
+                None,
+            )
+            .await;
+            let token =
+                auth::create_session(&state.pool, "brand", brand.id, state.cfg.session_days)
+                    .await?;
+            let mut res = flash_redirect(
+                &state,
+                "/brand/settings",
+                "Password changed. Other devices were signed out.",
+            );
+            cookies::append_set_cookie(
+                &mut res,
+                cookies::cookie_for(
+                    &token,
+                    state.cfg.session_days * DAY,
+                    state.cfg.cookie_secure,
+                ),
+            );
+            Ok(res)
+        }
+        Err(auth::PasswordChangeError::Incorrect) => Ok(flash_redirect(
+            &state,
+            "/brand/settings",
+            "Current password is incorrect.",
+        )),
+        Err(auth::PasswordChangeError::Weak(problem)) => {
+            Ok(flash_redirect(&state, "/brand/settings", problem))
+        }
+        Err(err) => Err(AppError(err.into())),
+    }
 }
 
 async fn save_settings(
@@ -1037,6 +1138,29 @@ async fn save_settings(
     .execute(&mut *tx)
     .await?;
     tx.commit().await?;
+    let _ = audit::record(
+        &state.pool,
+        brand.id,
+        "brand",
+        brand.id,
+        "settings_updated",
+        &format!(
+            "Saved programme: {kind} rule {rule_value}, monthly budget {}, cap {}, win-back {}, expiry {} days",
+            format_paise(budget),
+            format_paise(cap),
+            format_paise(winback),
+            expiry
+        ),
+        Some(json!({
+            "rule_kind": kind,
+            "rule_value": rule_value,
+            "budget_paise": budget,
+            "cap_paise": cap,
+            "winback_paise": winback,
+            "expiry_days": expiry,
+        })),
+    )
+    .await;
 
     Ok(flash_redirect(
         &state,
@@ -1161,6 +1285,23 @@ async fn log_purchase_submit(
     {
         Ok(logged) => {
             let who = customer_name.unwrap_or_else(|| "the customer".to_string());
+            let _ = audit::record(
+                &state.pool,
+                brand.id,
+                "brand",
+                brand.id,
+                "purchase_logged",
+                &format!(
+                    "Logged purchase for {who} ({})",
+                    match &logged.outcome {
+                        IssueOutcome::Issued(i) =>
+                            format!("reward {}", format_paise(i.reward_paise)),
+                        IssueOutcome::Skipped(s) => format!("no reward: {}", s.label()),
+                    }
+                ),
+                Some(json!({"customer_id": customer_id, "product_id": product_id})),
+            )
+            .await;
             let message = match logged.outcome {
                 IssueOutcome::Issued(issued) => format!(
                     "Purchase logged for {who}. Reward issued: {} (platform fee {}).",
@@ -1352,7 +1493,7 @@ async fn winback_run(
     let model = GapRuleModel::new(state.cfg.churn_margin_pct);
     // Runs across every brand (what the daily job does); the message below only
     // reports this brand's own outcome.
-    let _ = winback::run_winback_check(&state.pool, &state.cfg, &model, now).await?;
+    let _ = winback::run_winback_check_hybrid(&state.pool, &state.cfg, &model, now).await?;
 
     let mut conn = state.pool.acquire().await?;
     let overdue: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM overdue_flags WHERE brand_id = ?")
@@ -1383,5 +1524,18 @@ async fn winback_run(
             " The rest are already rewarded for this stretch or waiting on budget or caps.",
         );
     }
+    let _ = audit::record(
+        &state.pool,
+        brand.id,
+        "brand",
+        brand.id,
+        "winback_run",
+        &format!(
+            "Ran win-back check: {overdue} overdue, {sent} reward(s) sent ({})",
+            format_paise(sent_paise)
+        ),
+        Some(json!({"overdue": overdue, "sent": sent, "sent_paise": sent_paise})),
+    )
+    .await;
     Ok(flash_redirect(&state, "/brand/winback", &message))
 }

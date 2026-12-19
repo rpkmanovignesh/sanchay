@@ -667,3 +667,379 @@ async fn public_landing_page_and_embedded_static_assets() {
     assert_eq!(status, StatusCode::SEE_OTHER);
     assert_eq!(headers["location"], "/#retailers");
 }
+
+#[tokio::test]
+async fn production_readiness_intelligence_admin_api_and_password_change() {
+    let app = TestApp::new().await;
+
+    // Deep readiness probe checks SQLite connectivity and the full schema.
+    let (status, _, ready) = app.send_json(Method::GET, "/readyz", &[], None).await;
+    assert_eq!(status, StatusCode::OK, "readyz failed: {ready}");
+    assert_eq!(ready["status"], "ready");
+    assert_eq!(ready["database"], "ok");
+    assert_eq!(ready["schema"], "ok");
+
+    let registered = app.register_manufacturer("ops@api.test").await;
+    let brand_id = registered["brand"]["id"].as_i64().unwrap();
+    let api_key = registered["api_key"].as_str().unwrap().to_string();
+    let token = registered["token"].as_str().unwrap().to_string();
+
+    // Configure a reward budget directly (the API focuses on catalogue and
+    // purchase ingestion; programme rules are managed in the brand desk).
+    let now = sanchay::timeutil::now_ts();
+    let month = sanchay::timeutil::month_key(now);
+    sqlx::query(
+        "INSERT INTO budgets (brand_id, month, budget_paise, per_customer_cap_paise)
+         VALUES (?, ?, 1000000, 100000)",
+    )
+    .bind(brand_id)
+    .bind(&month)
+    .execute(&app.state.pool)
+    .await
+    .unwrap();
+
+    let (status, _, product) = app
+        .send_json(
+            Method::POST,
+            "/api/v1/manufacturer/products",
+            &[("x-api-key", api_key.as_str())],
+            Some(&json!({"name": "Kesar Mango", "price_paise": 80000})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "product failed: {product}");
+    let product_id = product["product"]["id"].as_i64().unwrap();
+
+    let (status, _, _) = app
+        .send_json(
+            Method::POST,
+            "/api/v1/auth/register",
+            &[],
+            Some(&json!({
+                "name": "Meera Ops",
+                "email": "meera.ops@api.test",
+                "password": "CustomerPass9"
+            })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED);
+
+    let (status, _, purchase) = app
+        .send_json(
+            Method::POST,
+            "/api/v1/manufacturer/purchases",
+            &[("x-api-key", api_key.as_str())],
+            Some(&json!({"customer_email": "meera.ops@api.test", "product_id": product_id})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "purchase failed: {purchase}");
+    let reward = purchase["reward_paise"].as_i64().unwrap();
+    assert!(reward > 0);
+    assert!(purchase["fee_paise"].as_i64().unwrap() > 0);
+
+    // Intelligence report trains on demand and exposes model + portfolio data.
+    let (status, _, report) = app
+        .send_json(
+            Method::GET,
+            "/api/v1/manufacturer/intelligence",
+            &[("x-api-key", api_key.as_str())],
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "intelligence failed: {report}");
+    assert!(report["model"]["version"].as_i64().unwrap() >= 1);
+    assert_eq!(report["portfolio"]["customers"], 1);
+    assert_eq!(report["customers"].as_array().unwrap().len(), 1);
+    assert_eq!(report["customers"][0]["email"], "meera.ops@api.test");
+    assert!(report["budget_forecast"]["budget_paise"].as_i64().unwrap() > 0);
+
+    let (status, _, retrained) = app
+        .send_json(
+            Method::POST,
+            "/api/v1/manufacturer/intelligence/retrain",
+            &[("x-api-key", api_key.as_str())],
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "retrain failed: {retrained}");
+    assert_eq!(retrained["retrained"], true);
+    assert!(retrained["model"]["version"].as_i64().unwrap() >= 2);
+
+    let (status, _, customers) = app
+        .send_json(
+            Method::GET,
+            "/api/v1/manufacturer/customers?q=meera&risk=Low",
+            &[("x-api-key", api_key.as_str())],
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(customers["total"], 1);
+    assert_eq!(customers["returned"], 1);
+    let customer_id = customers["customers"][0]["customer_id"].as_i64().unwrap();
+
+    // Manual adjustments via the API, with scoping and validation.
+    let (status, _, adjusted) = app
+        .send_json(
+            Method::POST,
+            "/api/v1/manufacturer/customers/adjust",
+            &[("x-api-key", api_key.as_str())],
+            Some(&json!({
+                "customer_id": customer_id,
+                "delta_paise": 15000,
+                "reason": "Service recovery"
+            })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "adjust failed: {adjusted}");
+    assert_eq!(adjusted["balance_paise"].as_i64().unwrap(), reward + 15000);
+    let (status, _, rejected) = app
+        .send_json(
+            Method::POST,
+            "/api/v1/manufacturer/customers/adjust",
+            &[("x-api-key", api_key.as_str())],
+            Some(&json!({
+                "customer_id": customer_id,
+                "delta_paise": -(reward + 16000),
+                "reason": "Too much"
+            })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(rejected["error"], "insufficient_balance");
+
+    let (status, _, fees) = app
+        .send_json(
+            Method::GET,
+            "/api/v1/manufacturer/fees",
+            &[("x-api-key", api_key.as_str())],
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "fees failed: {fees}");
+    assert_eq!(fees["fee_bps"], 1000);
+    assert_eq!(fees["totals"]["reward_count"], 1);
+    assert_eq!(
+        fees["totals"]["fee_paise"],
+        purchase["fee_paise"].as_i64().unwrap()
+    );
+    assert_eq!(fees["monthly"].as_array().unwrap().len(), 1);
+    assert_eq!(fees["recent"].as_array().unwrap().len(), 1);
+
+    let (status, _, audit) = app
+        .send_json(
+            Method::GET,
+            "/api/v1/manufacturer/audit",
+            &[("x-api-key", api_key.as_str())],
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "audit failed: {audit}");
+    let actions: Vec<&str> = audit["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|e| e["action"].as_str())
+        .collect();
+    assert!(actions.contains(&"manual_adjustment"));
+    assert!(actions.contains(&"model_retrained"));
+
+    // Wrong-scheme authentication is rejected for the new admin endpoints.
+    let (status, _, _) = app
+        .send_json(Method::GET, "/api/v1/manufacturer/intelligence", &[], None)
+        .await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+
+    // Password change via the web form verifies the current password, rotates
+    // the session and revokes all existing sessions.
+    let form_body = format!(
+        "current_password={}&new_password={}",
+        sanchay::cookies::percent_encode("ManufacturerPass9!"),
+        sanchay::cookies::percent_encode("NewBrandPass9")
+    );
+    let cookie = format!("sanchay_session={token}");
+    let (status, headers, _) = app
+        .send_raw(
+            Method::POST,
+            "/brand/password",
+            &[
+                ("origin", "https://sanchay.test"),
+                ("cookie", cookie.as_str()),
+                ("content-type", "application/x-www-form-urlencoded"),
+            ],
+            Some(form_body.into_bytes()),
+        )
+        .await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    assert_eq!(headers["location"], "/brand/settings");
+    let set_cookies: Vec<String> = headers
+        .get_all("set-cookie")
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .map(str::to_string)
+        .collect();
+    assert!(set_cookies
+        .iter()
+        .any(|c| c.starts_with("sanchay_session=s_")));
+
+    let old_auth = format!("Bearer {token}");
+    let (status, _, _) = app
+        .send_json(
+            Method::GET,
+            "/api/v1/manufacturer/me",
+            &[("authorization", old_auth.as_str())],
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+
+    let (status, _, body) = app
+        .send_json(
+            Method::POST,
+            "/api/v1/manufacturer/auth/login",
+            &[],
+            Some(&json!({"email": "ops@api.test", "password": "ManufacturerPass9!"})),
+        )
+        .await;
+    assert_eq!(
+        status,
+        StatusCode::UNAUTHORIZED,
+        "old password still works: {body}"
+    );
+    let (status, _, relogin) = app
+        .send_json(
+            Method::POST,
+            "/api/v1/manufacturer/auth/login",
+            &[],
+            Some(&json!({"email": "ops@api.test", "password": "NewBrandPass9"})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "new password failed: {relogin}");
+    assert!(relogin["token"].as_str().unwrap().starts_with("s_"));
+}
+
+#[tokio::test]
+async fn brand_dashboard_intelligence_pages_and_exports_render() {
+    let app = TestApp::new().await;
+    let registered = app.register_manufacturer("dash@api.test").await;
+    let brand_id = registered["brand"]["id"].as_i64().unwrap();
+    let api_key = registered["api_key"].as_str().unwrap().to_string();
+    let token = registered["token"].as_str().unwrap().to_string();
+    let now = sanchay::timeutil::now_ts();
+    let month = sanchay::timeutil::month_key(now);
+    sqlx::query(
+        "INSERT INTO budgets (brand_id, month, budget_paise, per_customer_cap_paise)
+         VALUES (?, ?, 500000, 50000)",
+    )
+    .bind(brand_id)
+    .bind(&month)
+    .execute(&app.state.pool)
+    .await
+    .unwrap();
+
+    let (status, _, product) = app
+        .send_json(
+            Method::POST,
+            "/api/v1/manufacturer/products",
+            &[("x-api-key", api_key.as_str())],
+            Some(&json!({"name": "Cardamom Dulce", "price_paise": 45000})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "product: {product}");
+    let product_id = product["product"]["id"].as_i64().unwrap();
+    let (status, _, _) = app
+        .send_json(
+            Method::POST,
+            "/api/v1/auth/register",
+            &[],
+            Some(&json!({
+                "name": "Meera Nair",
+                "email": "meera.dash@api.test",
+                "password": "CustomerPass9"
+            })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let (status, _, purchase) = app
+        .send_json(
+            Method::POST,
+            "/api/v1/manufacturer/purchases",
+            &[("x-api-key", api_key.as_str())],
+            Some(&json!({"customer_email": "meera.dash@api.test", "product_id": product_id})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "purchase: {purchase}");
+
+    let cookie = format!("sanchay_session={token}");
+    let cookie_header = ("cookie", cookie.as_str());
+    for (path, marker) in [
+        ("/brand", "Brand desk"),
+        ("/brand/intelligence", "Churn propensity engine"),
+        ("/brand/customers", "Manual credit adjustment"),
+        ("/brand/fees", "Platform fees"),
+        ("/brand/audit", "Audit trail"),
+        ("/brand/products", "Cardamom Dulce"),
+        ("/brand/purchases", "Log purchase"),
+        ("/brand/retailers", "Retailers"),
+        ("/brand/settings", "Change password"),
+        ("/brand/winback", "Win-back"),
+    ] {
+        let (status, headers, body) = app
+            .send_raw(Method::GET, path, &[cookie_header], None)
+            .await;
+        assert_eq!(status, StatusCode::OK, "GET {path} failed");
+        assert_eq!(headers["cache-control"], "no-store");
+        let html = String::from_utf8_lossy(&body);
+        assert!(html.contains(marker), "GET {path} missing marker {marker}");
+    }
+
+    for (path, needle, disposition) in [
+        (
+            "/brand/export/customers.csv",
+            "customer_id,name,email,segment",
+            "sanchay-customers.csv",
+        ),
+        (
+            "/brand/export/fees.csv",
+            "timestamp_iso,month,customer,source",
+            "sanchay-platform-fees.csv",
+        ),
+        (
+            "/brand/export/purchases.csv",
+            "timestamp_iso,customer,email,product",
+            "sanchay-purchases.csv",
+        ),
+    ] {
+        let (status, headers, body) = app
+            .send_raw(Method::GET, path, &[cookie_header], None)
+            .await;
+        assert_eq!(status, StatusCode::OK, "GET {path} failed");
+        assert_eq!(headers["content-type"], "text/csv; charset=utf-8");
+        assert!(headers["content-disposition"]
+            .to_str()
+            .unwrap()
+            .contains(disposition));
+        let csv = String::from_utf8_lossy(&body);
+        assert!(csv.contains(needle), "{path} header mismatch: {csv}");
+    }
+
+    // Seed a manual adjustment and verify the audit page includes it.
+    let customer_id: i64 = sqlx::query_scalar("SELECT id FROM customers WHERE email = ?")
+        .bind("meera.dash@api.test")
+        .fetch_one(&app.state.pool)
+        .await
+        .unwrap();
+    let (status, _, _) = app
+        .send_json(
+            Method::POST,
+            "/api/v1/manufacturer/customers/adjust",
+            &[("x-api-key", api_key.as_str())],
+            Some(&json!({"customer_id": customer_id, "delta_paise": 5000, "reason": "Goodwill"})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, _, body) = app
+        .send_raw(Method::GET, "/brand/audit", &[cookie_header], None)
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(String::from_utf8_lossy(&body).contains("Manual credit adjustment"));
+}

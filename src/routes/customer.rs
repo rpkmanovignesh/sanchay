@@ -23,6 +23,7 @@ pub fn router() -> Router<AppState> {
         .route("/login", get(login_page).post(login_submit))
         .route("/register", get(register_page).post(register_submit))
         .route("/logout", post(logout))
+        .route("/account/password", post(change_password_submit))
         .route("/wallet", get(wallet_page))
         .route("/shop", get(shop_list_page))
         .route("/shop/{brand_id}", get(shop_page))
@@ -566,5 +567,56 @@ async fn redeem_submit(
             };
             Ok(flash_redirect(&state, &back, &message))
         }
+    }
+}
+
+#[derive(Deserialize)]
+struct PasswordForm {
+    current_password: String,
+    new_password: String,
+}
+
+async fn change_password_submit(
+    State(state): State<AppState>,
+    CustomerUser(customer): CustomerUser,
+    Form(form): Form<PasswordForm>,
+) -> Result<Response, AppError> {
+    match auth::change_password(
+        &state.pool,
+        "customer",
+        customer.id,
+        &form.current_password,
+        &form.new_password,
+    )
+    .await
+    {
+        Ok(()) => {
+            let token =
+                auth::create_session(&state.pool, "customer", customer.id, state.cfg.session_days)
+                    .await?;
+            let mut res = flash_redirect(
+                &state,
+                "/wallet",
+                "Password changed. Other devices were signed out.",
+            );
+            cookies::append_set_cookie(
+                &mut res,
+                cookies::cookie_for(
+                    &token,
+                    state.cfg.session_days * DAY,
+                    state.cfg.cookie_secure,
+                ),
+            );
+            Ok(res)
+        }
+        Err(auth::PasswordChangeError::Incorrect) => Ok(flash_redirect(
+            &state,
+            "/wallet",
+            "Current password is incorrect.",
+        )),
+        Err(auth::PasswordChangeError::Weak(problem)) => {
+            Ok(flash_redirect(&state, "/wallet", problem))
+        }
+        Err(err) => Err(AppError(err.into())),
     }
 }

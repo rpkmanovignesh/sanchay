@@ -1,0 +1,115 @@
+{% extends "brand_base.html" %}
+{% block title %}Customers{% endblock %}
+{% block content %}
+<header class="page-head">
+  <div>
+    <p class="overline">Customer relationships</p>
+    <h1 class="display">Every customer, <em>understood</em></h1>
+    <p class="lede">Search your customers, inspect their predicted next purchase and 180-day value, and post a goodwill credit or debit that stays locked to your brand.</p>
+  </div>
+  <div class="head-actions">
+    <a class="btn btn-quiet" href="/brand/export/customers.csv">Export CSV</a>
+  </div>
+</header>
+
+<section class="stat-strip">
+  <div><span class="overline">Customers</span><strong>{{ total_customers }}</strong><em>with purchases from your brand</em></div>
+  <div><span class="overline">At risk</span><strong>{{ at_risk }}</strong><em>flagged by the churn engine</em></div>
+  <div><span class="overline">Credits outstanding</span><strong>{{ outstanding_credits }}</strong><em>unspent balances across customers</em></div>
+</section>
+
+<section class="split-grid split-wide">
+  <article class="card">
+    <div class="card-head">
+      <div>
+        <p class="overline">Goodwill ledger</p>
+        <h2 class="card-title">Manual credit adjustment</h2>
+      </div>
+    </div>
+    <p class="caption">Positive amounts add credit; negative amounts debit an existing balance (never below zero). Adjustments are logged in the audit trail and are separate from the reward budget and platform fees.</p>
+    <form method="post" action="/brand/customers/adjust" class="stack">
+      <label class="field">
+        <span>Customer</span>
+        <select name="customer_id" required>
+          <option value="">Choose a customer…</option>
+          {% if has_options %}{% for o in options %}<option value="{{ o.id }}">{{ o.label }}</option>{% endfor %}{% endif %}
+        </select>
+      </label>
+      <div class="field-pair">
+        <label class="field">
+          <span>Amount (₹)</span>
+          <div class="affix"><span class="affix-tag">₹</span><input type="text" name="amount" inputmode="decimal" placeholder="e.g. 150 or -50" required></div>
+          <span class="hint">Prefix with a minus sign to debit.</span>
+        </label>
+        <label class="field">
+          <span>Reason</span>
+          <input type="text" name="reason" maxlength="160" placeholder="e.g. service recovery" required>
+          <span class="hint">Shown on the customer's ledger.</span>
+        </label>
+      </div>
+      <div><button type="submit" class="btn btn-pine">Post adjustment</button></div>
+    </form>
+  </article>
+
+  <article class="card">
+    <div class="card-head">
+      <div>
+        <p class="overline">Search</p>
+        <h2 class="card-title">Find customers</h2>
+      </div>
+    </div>
+    <form method="get" action="/brand/customers" class="search-row">
+      <label class="field">
+        <span>Name, email, segment or risk band</span>
+        <input type="search" name="q" value="{{ query }}" placeholder="e.g. Meera, at risk, champions">
+      </label>
+      <div class="search-actions">
+        <button class="btn btn-pine" type="submit">Search</button>
+        {% if has_query %}<a class="btn btn-quiet" href="/brand/customers">Clear</a>{% endif %}
+      </div>
+    </form>
+    <p class="hint">Segments come from k-means clustering over recency, frequency and monetary value; risk comes from the learned churn model blending your configured gap rule.</p>
+  </article>
+</section>
+
+<section class="stack">
+  <article class="card table-card">
+    <div class="card-head">
+      <div>
+        <p class="overline">Directory</p>
+        <h2 class="card-title">Customer intelligence</h2>
+      </div>
+      <span class="muted small">sorted by churn risk</span>
+    </div>
+    {% if has_customers %}
+    <div class="table-scroll">
+      <table class="ledger">
+        <thead>
+          <tr>
+            <th>Customer</th><th>Segment</th><th>Churn risk</th><th class="num">Purchases</th><th class="num">Lifetime spend</th><th class="num">Credit balance</th><th>Last purchase</th><th>Next expected</th><th class="num">180d CLV</th><th>Signals</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for c in customers %}
+          <tr id="customer-{{ c.id }}">
+            <td><strong>{{ c.name }}</strong><br><span class="muted small">{{ c.email }}</span></td>
+            <td><span class="pill {{ c.segment_class }}">{{ c.segment }}</span></td>
+            <td><span class="pill {{ c.risk_class }}" title="{{ c.risk_title }}">{{ c.risk }}</span></td>
+            <td class="num">{{ c.purchases }}</td>
+            <td class="num">{{ c.spend }}</td>
+            <td class="num"><span class="credit">{{ c.balance }}</span></td>
+            <td class="muted nowrap">{{ c.last }}</td>
+            <td class="nowrap{% if c.next_overdue %} negative{% endif %}">{{ c.next }}</td>
+            <td class="num">{{ c.clv }}</td>
+            <td class="muted small">{{ c.factors }}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% else %}
+    <p class="empty">No customers match that search yet. {% if has_query %}{% else %}Customers appear here once they buy from your brand.{% endif %}</p>
+    {% endif %}
+  </article>
+</section>
+{% endblock %}

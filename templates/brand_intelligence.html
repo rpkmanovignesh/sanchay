@@ -1,0 +1,218 @@
+{% extends "brand_base.html" %}
+{% block title %}Intelligence{% endblock %}
+{% block content %}
+<header class="page-head">
+  <div>
+    <p class="overline">Intelligence core</p>
+    <h1 class="display">Know your <em>customers</em></h1>
+    <p class="lede">A built-in learning engine reads your purchase history, scores every customer relationship for churn risk, groups them into actionable segments, forecasts reward spend and surfaces anomalies — all inside your own database.</p>
+  </div>
+  <div class="head-actions">
+    <a class="btn btn-quiet" href="/brand/export/customers.csv">Export customers CSV</a>
+    <form method="post" action="/brand/intelligence/retrain">
+      <button class="btn btn-pine" type="submit">Retrain model</button>
+    </form>
+  </div>
+</header>
+
+<section class="stat-strip stat-strip-5">
+  <div><span class="overline">Customers</span><strong>{{ customers_count }}</strong><em>{{ active_30d }} active in last 30 days</em></div>
+  <div><span class="overline">At risk</span><strong>{{ at_risk }}</strong><em>{{ avg_churn }} average 30-day churn risk</em></div>
+  <div><span class="overline">Repeat rate</span><strong>{{ repeat_rate }}</strong><em>customers with 2+ purchases</em></div>
+  <div><span class="overline">Projected CLV</span><strong>{{ total_clv }}</strong><em>{{ avg_clv }} average over 180 days</em></div>
+  <div><span class="overline">Month revenue</span><strong>{{ month_revenue }}</strong><em>purchases this month</em></div>
+</section>
+
+<section class="split-grid">
+  <article class="card">
+    <div class="card-head">
+      <div>
+        <p class="overline">Learned model</p>
+        <h2 class="card-title">Churn propensity engine</h2>
+      </div>
+      <span class="pill pill-pine">v{{ model_version }}</span>
+    </div>
+    <p class="caption">Algorithm: {{ model_algorithm }} · trained {{ model_trained_at }} on {{ model_samples }} historical snapshots · decision threshold {{ model_threshold }}.</p>
+    {% if has_metrics %}
+    <dl class="metric-grid">
+      <div><dt>AUC</dt><dd>{{ auc }}</dd></div>
+      <div><dt>Accuracy</dt><dd>{{ accuracy }}</dd></div>
+      <div><dt>Precision</dt><dd>{{ precision }}</dd></div>
+      <div><dt>Recall</dt><dd>{{ recall }}</dd></div>
+      <div><dt>F1 score</dt><dd>{{ f1 }}</dd></div>
+    </dl>
+    {% endif %}
+    <p class="overline mt">Feature weights (log-odds)</p>
+    <ul class="weight-list">
+      {% for w in feature_weights %}
+      <li>
+        <span class="weight-label">{{ w.label }}</span>
+        <span class="weight-bar" title="{% if w.positive %}raises{% else %}lowers{% endif %} churn risk"><span class="weight-fill{% if w.negative %} is-negative{% endif %}" style="width: {{ w.bar_pct }}%"></span></span>
+        <span class="weight-value">{{ w.weight }}</span>
+      </li>
+      {% endfor %}
+    </ul>
+    <p class="hint">Weights are learned from your own purchase history with L2-regularised logistic regression and evaluated on a time-ordered holdout. Positive weights raise churn risk; negative weights lower it.</p>
+  </article>
+
+  <article class="card">
+    <div class="card-head">
+      <div>
+        <p class="overline">This month</p>
+        <h2 class="card-title">Reward budget forecast</h2>
+      </div>
+      <span class="pill {{ forecast.status_class }}">{{ forecast.status_label }}</span>
+    </div>
+    <p class="caption">{{ forecast.month_label }} · day {{ forecast.days_elapsed }} of {{ forecast.days_in_month }}</p>
+    <div class="forecast-bars">
+      <div class="forecast-row">
+        <span>Spent so far</span>
+        <div class="bar-track"><span class="bar-fill" style="width: {{ forecast.pct_used }}%"></span></div>
+        <strong>{{ forecast.issued }}</strong>
+      </div>
+      <div class="forecast-row">
+        <span>Projected month-end</span>
+        <div class="bar-track"><span class="bar-fill{% if forecast.projected_pct > 100 %} is-over{% endif %}" style="width: {{ forecast.projected_pct }}%"></span></div>
+        <strong>{{ forecast.projected }}</strong>
+      </div>
+    </div>
+    <dl class="metric-grid">
+      <div><dt>Monthly budget</dt><dd>{% if forecast.has_budget %}{{ forecast.budget }}{% else %}Not set{% endif %}</dd></div>
+      <div><dt>Remaining</dt><dd>{{ forecast.remaining }}</dd></div>
+      <div><dt>Daily run-rate</dt><dd>{{ forecast.daily_run_rate }}</dd></div>
+      <div><dt>Last 7-day rate</dt><dd>{{ forecast.recent_daily_rate }}</dd></div>
+      <div><dt>Trend slope/day</dt><dd class="{% if forecast.trend_positive %}credit{% else %}negative{% endif %}">{{ forecast.trend_slope }}</dd></div>
+      {% if forecast.has_overage %}<div><dt>Projected overage</dt><dd class="negative">{{ forecast.overage }}</dd></div>{% endif %}
+    </dl>
+    <p class="hint">Projection blends month-to-date run-rate, a 7-day rolling average and a linear trend line over daily reward spend.</p>
+  </article>
+</section>
+
+{% if has_recommendations %}
+<section class="stack">
+  <article class="card narrow-card">
+    <div class="card-head">
+      <div>
+        <p class="overline">Next best actions</p>
+        <h2 class="card-title">Recommendations</h2>
+      </div>
+      <span class="muted small">generated {{ generated_at }}</span>
+    </div>
+    <ul class="rec-list">
+      {% for r in recommendations %}<li>{{ r }}</li>{% endfor %}
+    </ul>
+  </article>
+</section>
+{% endif %}
+
+<section class="stack">
+  <article class="card">
+    <div class="card-head">
+      <div>
+        <p class="overline">Segments</p>
+        <h2 class="card-title">Customer cohorts</h2>
+      </div>
+      <span class="muted small">k-means over recency, frequency and monetary value</span>
+    </div>
+    {% if has_customers %}
+    <div class="segment-grid">
+      {% for s in segments %}
+      <div class="segment-card">
+        <div class="segment-head"><strong>{{ s.label }}</strong><span class="pill pill-muted">{{ s.customers }} · {{ s.share }}</span></div>
+        <p class="caption">{{ s.description }}</p>
+        <dl class="flag-facts">
+          <div><dt>Avg spend</dt><dd>{{ s.avg_spend }}</dd></div>
+          <div><dt>Total CLV</dt><dd>{{ s.total_clv }}</dd></div>
+          <div><dt>Avg churn</dt><dd>{{ s.churn }}</dd></div>
+        </dl>
+      </div>
+      {% endfor %}
+    </div>
+    {% else %}
+    <p class="empty">Segments appear once customers have purchase history with your brand.</p>
+    {% endif %}
+  </article>
+</section>
+
+<section class="stack">
+  <article class="card table-card">
+    <div class="card-head">
+      <div>
+        <p class="overline">Priority queue</p>
+        <h2 class="card-title">Highest churn risk</h2>
+      </div>
+      <a class="muted small" href="/brand/customers">View all customers →</a>
+    </div>
+    {% if has_risk %}
+    <div class="table-scroll">
+      <table class="ledger">
+        <thead><tr><th>Customer</th><th>Segment</th><th>Risk</th><th class="num">Purchases</th><th class="num">Spend</th><th>Last purchase</th><th>Next expected</th><th class="num">180d CLV</th><th>Top signals</th></tr></thead>
+        <tbody>
+          {% for c in top_risk %}
+          <tr>
+            <td><strong>{{ c.name }}</strong><br><span class="muted small">{{ c.email }}</span></td>
+            <td>{{ c.segment }}</td>
+            <td><span class="pill {{ c.band_class }}">{{ c.risk }} · {{ c.band }}</span></td>
+            <td class="num">{{ c.purchases }}</td>
+            <td class="num">{{ c.spend }}</td>
+            <td class="muted nowrap">{{ c.last }}</td>
+            <td class="nowrap">{{ c.next }}</td>
+            <td class="num">{{ c.clv }}</td>
+            <td class="muted small">{{ c.factors }}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% else %}
+    <p class="empty">No customers currently cross the churn-risk threshold.</p>
+    {% endif %}
+  </article>
+</section>
+
+<section class="split-grid">
+  <article class="card">
+    <div class="card-head">
+      <div>
+        <p class="overline">Association rules</p>
+        <h2 class="card-title">Product affinity</h2>
+      </div>
+      <span class="muted small">co-purchase lift</span>
+    </div>
+    {% if has_affinities %}
+    <ul class="affinity-list">
+      {% for a in affinities %}
+      <li>
+        <div><strong>{{ a.from }}</strong> <span class="muted">→</span> <strong>{{ a.to }}</strong></div>
+        <div class="affinity-meta"><span class="pill pill-pine">{{ a.lift }} lift</span><span class="muted small">{{ a.confidence }} confidence · {{ a.co }} buyers · {{ a.support }} support</span></div>
+      </li>
+      {% endfor %}
+    </ul>
+    {% else %}
+    <p class="empty">Affinity pairs appear once customers buy more than one product from your catalogue.</p>
+    {% endif %}
+  </article>
+
+  <article class="card">
+    <div class="card-head">
+      <div>
+        <p class="overline">Outlier detection</p>
+        <h2 class="card-title">Anomaly signals</h2>
+      </div>
+      <span class="muted small">median / MAD-style checks</span>
+    </div>
+    {% if has_anomalies %}
+    <ul class="anomaly-list">
+      {% for a in anomalies %}
+      <li>
+        <div class="anomaly-head"><span class="pill {{ a.severity_class }}">{{ a.kind }}</span><strong>{{ a.subject }}</strong><span class="muted small">{{ a.severity }} severity · {{ a.when }}</span></div>
+        <p class="caption">{{ a.detail }}</p>
+      </li>
+      {% endfor %}
+    </ul>
+    {% else %}
+    <p class="empty">No unusual order values, same-day bursts or retailer sale spikes detected.</p>
+    {% endif %}
+  </article>
+</section>
+{% endblock %}

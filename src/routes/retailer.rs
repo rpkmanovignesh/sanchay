@@ -30,6 +30,7 @@ pub fn router() -> Router<AppState> {
         .route("/retailer", get(overview))
         .route("/retailer/sell", get(sell_page).post(sell_submit))
         .route("/retailer/earnings", get(earnings_page))
+        .route("/retailer/password", post(change_password_submit))
 }
 
 fn flash_redirect(state: &AppState, to: &str, message: &str) -> Response {
@@ -1061,4 +1062,55 @@ async fn earnings_page(
         payouts,
     };
     Ok(cookies::render(&headers, page))
+}
+
+#[derive(Deserialize)]
+struct PasswordForm {
+    current_password: String,
+    new_password: String,
+}
+
+async fn change_password_submit(
+    State(state): State<AppState>,
+    RetailerUser(retailer): RetailerUser,
+    Form(form): Form<PasswordForm>,
+) -> Result<Response, AppError> {
+    match auth::change_password(
+        &state.pool,
+        "retailer",
+        retailer.id,
+        &form.current_password,
+        &form.new_password,
+    )
+    .await
+    {
+        Ok(()) => {
+            let token =
+                auth::create_session(&state.pool, "retailer", retailer.id, state.cfg.session_days)
+                    .await?;
+            let mut res = flash_redirect(
+                &state,
+                "/retailer/earnings",
+                "Password changed. Other devices were signed out.",
+            );
+            cookies::append_set_cookie(
+                &mut res,
+                cookies::cookie_for(
+                    &token,
+                    state.cfg.session_days * DAY,
+                    state.cfg.cookie_secure,
+                ),
+            );
+            Ok(res)
+        }
+        Err(auth::PasswordChangeError::Incorrect) => Ok(flash_redirect(
+            &state,
+            "/retailer/earnings",
+            "Current password is incorrect.",
+        )),
+        Err(auth::PasswordChangeError::Weak(problem)) => {
+            Ok(flash_redirect(&state, "/retailer/earnings", problem))
+        }
+        Err(err) => Err(AppError(err.into())),
+    }
 }

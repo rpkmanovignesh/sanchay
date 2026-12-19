@@ -41,4 +41,21 @@
   <a class="btn btn-pine btn-block" href="/shop">Explore brands</a>
 </section>
 {% endif %}
+
+<section class="m-card account-card">
+  <p class="overline">Account security</p>
+  <h2 class="card-title">Change password</h2>
+  <p class="caption">Changing your password signs out every other session for this account.</p>
+  <form method="post" action="/account/password" class="stack">
+    <label class="field">
+      <span>Current password</span>
+      <input class="input" type="password" name="current_password" required autocomplete="current-password">
+    </label>
+    <label class="field">
+      <span>New password</span>
+      <input class="input" type="password" name="new_password" required minlength="8" autocomplete="new-password">
+    </label>
+    <div><button type="submit" class="btn btn-ghost btn-sm">Update password</button></div>
+  </form>
+</section>
 {% endblock %}
