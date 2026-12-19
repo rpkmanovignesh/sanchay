@@ -1,0 +1,21 @@
+services:
+  app:
+    build: .
+    image: sanchay:latest
+    ports:
+      - "8080:8080"
+    environment:
+      DATABASE_URL: sqlite:///data/sanchay.db
+      BIND_ADDR: 0.0.0.0:8080
+      PLATFORM_FEE_BPS: "1000"
+      CHURN_MARGIN_PCT: "25"
+      SESSION_DAYS: "30"
+      # Set to "true" when serving over HTTPS so session cookies get the Secure flag.
+      COOKIE_SECURE: "false"
+      SEED_ON_EMPTY: "true"
+    volumes:
+      - sanchay-data:/data
+    restart: unless-stopped
+
+volumes:
+  sanchay-data:
