@@ -2,8 +2,8 @@
 {% block title %}Log a sale{% endblock %}
 {% block content %}
 <header class="page-head">
-  <div>
-    <p class="overline">Counter sale</p>
+  <div class="page-head-copy">
+    <p class="eyebrow">Counter sale · attributed in one step</p>
     <h1 class="display">Log a <em>sale</em></h1>
     <p class="lede">Record a sale you made from an active brand link. The customer's reward and your commission both run automatically from the same transaction.</p>
   </div>
@@ -11,9 +11,14 @@
 
 <section class="form-grid">
   <div class="stack">
-    <article class="card form-card">
-      <p class="overline">Attributed sale</p>
-      <h2 class="card-title">Sale details</h2>
+    <article class="card" data-reveal>
+      <div class="card-head">
+        <div>
+          <p class="overline">Attributed sale</p>
+          <h2 class="card-title">Sale details</h2>
+        </div>
+        <span class="mono mono-soft" aria-hidden="true"><svg class="icon"><use href="/static/icons.svg?v=3#i-sell"></use></svg></span>
+      </div>
       {% if has_products %}
       <form method="post" action="/retailer/sell" class="form">
         <label class="field">
@@ -33,7 +38,10 @@
           <input class="input" type="email" name="customer_email" placeholder="customer@example.com" required autocomplete="off">
           <span class="hint">The customer needs a Sanchay customer account so the brand's reward lands in their brand wallet. If they don't have one yet, ask them to sign up in the customer app first.</span>
         </label>
-        <button class="btn btn-pine btn-block" type="submit">Log sale &amp; earn commission</button>
+        <button class="btn btn-pine btn-block" type="submit">
+          Log sale &amp; earn commission
+          <svg class="icon" aria-hidden="true"><use href="/static/icons.svg?v=3#i-arrow-right"></use></svg>
+        </button>
       </form>
       {% else %}
         {% if has_any_links %}
@@ -44,9 +52,9 @@
       {% endif %}
     </article>
 
-    <article class="card quiet-card">
+    <article class="card quiet-card" data-reveal>
       <p class="overline">What happens next</p>
-      <ul class="steps">
+      <ul class="steps mt">
         <li><strong>Sale</strong><span>The purchase is recorded for the brand's ledger at the listed product price, attributed to your shop.</span></li>
         <li><strong>Reward</strong><span>The brand's reward rule, monthly budget and customer cap run exactly as they would on the brand desk.</span></li>
         <li><strong>Commission</strong><span>Your commission and any monthly volume bonus are added to earnings as owed by that brand.</span></li>
@@ -56,9 +64,14 @@
   </div>
 
   <aside class="stack">
-    <article class="card">
-      <p class="overline">Your active terms</p>
-      <h2 class="card-title">Commission &amp; bonuses</h2>
+    <article class="card" data-reveal>
+      <div class="card-head">
+        <div>
+          <p class="overline">Your active terms</p>
+          <h2 class="card-title">Commission &amp; bonuses</h2>
+        </div>
+        <span class="mono mono-soft" aria-hidden="true"><svg class="icon"><use href="/static/icons.svg?v=3#i-retailers"></use></svg></span>
+      </div>
       {% if has_terms %}
       <ul class="feed">
         {% for t in terms %}
@@ -74,12 +87,12 @@
       {% else %}
       <p class="empty">No active links. Logging sales unlocks when a brand links your shop.</p>
       {% endif %}
-      <p class="caption">Terms are set per brand link and the brand can edit them. Each sale keeps the commission that applied when you logged it.</p>
+      <p class="caption mt">Terms are set per brand link and the brand can edit them. Each sale keeps the commission that applied when you logged it.</p>
     </article>
 
-    <article class="card quiet-card">
+    <article class="card quiet-card" data-reveal>
       <p class="overline">Good to know</p>
-      <p class="caption">Commission is calculated on the full listed sale price. Retailer earnings are separate from customer reward credits and never come out of the brand's reward budget. Sanchay doesn't move money between bank accounts — it records what is owed and what has been paid.</p>
+      <p class="caption mt">Commission is calculated on the full listed sale price. Retailer earnings are separate from customer reward credits and never come out of the brand's reward budget. Sanchay doesn't move money between bank accounts — it records what is owed and what has been paid.</p>
     </article>
   </aside>
 </section>

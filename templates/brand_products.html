@@ -2,8 +2,8 @@
 {% block title %}Products{% endblock %}
 {% block content %}
 <header class="page-head">
-  <div>
-    <p class="overline">Catalogue</p>
+  <div class="page-head-copy">
+    <p class="eyebrow">Catalogue · on the shelf</p>
     <h1 class="display">Your <em>catalogue</em></h1>
     <p class="lede">Every active product earns customers credits under your reward rule. Pause a product to retire it from new purchases.</p>
   </div>
@@ -11,7 +11,7 @@
 
 <section class="form-grid">
   <div class="stack">
-    <article class="card table-card">
+    <article class="card table-card" data-reveal>
       <div class="card-head">
         <div>
           <p class="overline">On the shelf</p>
@@ -23,6 +23,7 @@
         {% for p in products %}
         <div class="product-row">
           <div class="product-main">
+            <span class="mono mono-soft" aria-hidden="true"><svg class="icon"><use href="/static/icons.svg?v=3#i-products"></use></svg></span>
             <strong>{{ p.name }}</strong>
             <span class="pill {% if p.in_stock %}pill-pine{% else %}pill-muted{% endif %}">{{ p.status }}</span>
           </div>
@@ -43,9 +44,14 @@
   </div>
 
   <aside class="stack">
-    <article class="card form-card">
-      <p class="overline">New arrival</p>
-      <h2 class="card-title">Add a product</h2>
+    <article class="card" data-reveal>
+      <div class="card-head">
+        <div>
+          <p class="overline">New arrival</p>
+          <h2 class="card-title">Add a product</h2>
+        </div>
+        <span class="mono mono-gold" aria-hidden="true"><svg class="icon"><use href="/static/icons.svg?v=3#i-plus"></use></svg></span>
+      </div>
       <form method="post" action="/brand/products" class="form">
         <label class="field">
           <span>Product name</span>
@@ -55,7 +61,10 @@
           <span>Price</span>
           <div class="affix"><span class="affix-tag">₹</span><input type="text" name="price" inputmode="decimal" placeholder="480.00" required></div>
         </label>
-        <button type="submit" class="btn btn-pine btn-block">Add product</button>
+        <button type="submit" class="btn btn-pine btn-block">
+          Add product
+          <svg class="icon" aria-hidden="true"><use href="/static/icons.svg?v=3#i-arrow-right"></use></svg>
+        </button>
       </form>
     </article>
   </aside>

@@ -2,15 +2,21 @@
 {% block title %}Audit trail{% endblock %}
 {% block content %}
 <header class="page-head">
-  <div>
-    <p class="overline">Accountability</p>
+  <div class="page-head-copy">
+    <p class="eyebrow">Accountability · append-only</p>
     <h1 class="display">Audit <em>trail</em></h1>
     <p class="lede">An append-only record of consequential actions on your brand account — settings changes, API key rotation, retailer terms, payouts, manual credit adjustments, win-back runs and model retraining.</p>
+  </div>
+  <div class="head-actions">
+    <span class="pill pill-pine">
+      <svg class="icon" aria-hidden="true"><use href="/static/icons.svg?v=3#i-audit"></use></svg>
+      Append-only
+    </span>
   </div>
 </header>
 
 <section class="stack">
-  <article class="card table-card">
+  <article class="card table-card" data-reveal>
     <div class="card-head">
       <div>
         <p class="overline">Latest activity</p>

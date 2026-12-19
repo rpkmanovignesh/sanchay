@@ -30,6 +30,9 @@ impl TestApp {
             session_days: 30,
             cookie_secure: false,
             seed_on_empty: false,
+            winback_cooldown_days: 45,
+            winback_max_per_180_days: 2,
+            winback_max_per_run: 50,
         };
         let key = pqc::PqcKey::generate().expect("pqc key");
         let state = AppState::with_pqc(pool, cfg, key);
@@ -629,6 +632,9 @@ async fn public_landing_page_and_embedded_static_assets() {
     assert!(html.contains("href=\"/retailer/register\""));
     assert!(html.contains("href=\"/login\""));
     assert!(html.contains("/api/v1/security/pqc"));
+    assert!(html.contains("/static/sanchay.js?v=3"));
+    assert!(html.contains("data-webgl=\"constellation\""));
+    assert!(!html.contains("style=\""));
 
     let (status, headers, css) = app
         .send_raw(Method::GET, "/static/app.css", &[], None)
@@ -640,6 +646,26 @@ async fn public_landing_page_and_embedded_static_assets() {
     assert!(css.contains("@font-face"));
     assert!(css.contains(".site-hero"));
     assert!(css.contains(".portal-grid"));
+
+    let (status, headers, js) = app
+        .send_raw(Method::GET, "/static/sanchay.js", &[], None)
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(headers["content-type"], "text/javascript; charset=utf-8");
+    assert_eq!(headers["cache-control"], "public, max-age=3600");
+    let js = String::from_utf8_lossy(&js);
+    assert!(js.contains("constellation"));
+    assert!(js.contains("getContext('webgl'"));
+    assert!(js.contains("prefers-reduced-motion"));
+
+    let (status, headers, icons) = app
+        .send_raw(Method::GET, "/static/icons.svg", &[], None)
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(headers["content-type"], "image/svg+xml");
+    let icons = String::from_utf8_lossy(&icons);
+    assert!(icons.contains("id=\"i-overview\""));
+    assert!(icons.contains("id=\"i-shield\""));
 
     let (status, headers, font) = app
         .send_raw(
@@ -751,6 +777,32 @@ async fn production_readiness_intelligence_admin_api_and_password_change() {
     assert_eq!(report["customers"].as_array().unwrap().len(), 1);
     assert_eq!(report["customers"][0]["email"], "meera.ops@api.test");
     assert!(report["budget_forecast"]["budget_paise"].as_i64().unwrap() > 0);
+    assert!(report["response_model"]["version"].as_i64().unwrap() >= 1);
+    assert!(
+        report["budget_plan"]["forecast_next_30d_sales_paise"]
+            .as_i64()
+            .unwrap()
+            >= 0
+    );
+    assert!(
+        report["budget_plan"]["recommended_budget_paise"]
+            .as_i64()
+            .unwrap()
+            > 0
+    );
+    assert!(!report["budget_plan"]["verdict"]
+        .as_str()
+        .unwrap()
+        .is_empty());
+    assert!(
+        report["winback_plan"]["policy"]["cooldown_days"]
+            .as_i64()
+            .unwrap()
+            > 0
+    );
+    assert_eq!(report["products"].as_array().unwrap().len(), 1);
+    assert_eq!(report["products"][0]["name"], "Kesar Mango");
+    assert!(report["customers"][0]["orders_per_month"].as_f64().unwrap() >= 0.0);
 
     let (status, _, retrained) = app
         .send_json(
@@ -763,6 +815,37 @@ async fn production_readiness_intelligence_admin_api_and_password_change() {
     assert_eq!(status, StatusCode::OK, "retrain failed: {retrained}");
     assert_eq!(retrained["retrained"], true);
     assert!(retrained["model"]["version"].as_i64().unwrap() >= 2);
+    assert!(retrained["response_model"]["version"].as_i64().unwrap() >= 1);
+    assert!(retrained["winback_model"]["version"].as_i64().unwrap() >= 1);
+
+    let (status, _, applied) = app
+        .send_json(
+            Method::POST,
+            "/api/v1/manufacturer/intelligence/apply-budget",
+            &[("x-api-key", api_key.as_str())],
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "apply budget failed: {applied}");
+    assert_eq!(applied["applied"], true);
+    assert!(
+        applied["plan"]["recommended_budget_paise"]
+            .as_i64()
+            .unwrap()
+            > 0
+    );
+
+    let (status, _, sweep) = app
+        .send_json(
+            Method::POST,
+            "/api/v1/manufacturer/winback/run",
+            &[("x-api-key", api_key.as_str())],
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "winback run failed: {sweep}");
+    assert_eq!(sweep["ran"], true);
+    assert!(sweep["summary"]["pairs_checked"].as_u64().unwrap() >= 1);
 
     let (status, _, customers) = app
         .send_json(
@@ -973,7 +1056,7 @@ async fn brand_dashboard_intelligence_pages_and_exports_render() {
     let cookie_header = ("cookie", cookie.as_str());
     for (path, marker) in [
         ("/brand", "Brand desk"),
-        ("/brand/intelligence", "Churn propensity engine"),
+        ("/brand/intelligence", "Budget autopilot"),
         ("/brand/customers", "Manual credit adjustment"),
         ("/brand/fees", "Platform fees"),
         ("/brand/audit", "Audit trail"),
@@ -981,7 +1064,7 @@ async fn brand_dashboard_intelligence_pages_and_exports_render() {
         ("/brand/purchases", "Log purchase"),
         ("/brand/retailers", "Retailers"),
         ("/brand/settings", "Change password"),
-        ("/brand/winback", "Win-back"),
+        ("/brand/winback", "Win-back decision model"),
     ] {
         let (status, headers, body) = app
             .send_raw(Method::GET, path, &[cookie_header], None)

@@ -1,16 +1,22 @@
 {% extends "mobile_base.html" %}
 {% block title %}Explore{% endblock %}
 {% block content %}
-<section class="m-hero">
+<section class="m-hero" data-reveal>
   <p class="overline">Brands on Sanchay</p>
   <h1 class="display-sm">Explore <em>brands</em></h1>
   <p class="lede">Each brand runs its own rewards. Pick one to see what your credits can cover.</p>
 </section>
 
 {% if has_brands %}
-<section class="brand-list">
+<div class="search-row">
+  <label class="field">
+    <span class="overline">Filter brands</span>
+    <input class="input" type="search" placeholder="Search by brand or reward rate…" data-filter-input="#brand-list" aria-controls="brand-list">
+  </label>
+</div>
+<section class="brand-list" id="brand-list">
   {% for b in brands %}
-  <a class="brand-row" href="/shop/{{ b.id }}">
+  <a class="brand-row" href="/shop/{{ b.id }}" data-filter-item data-reveal>
     <span class="mono">{{ b.monogram }}</span>
     <div class="brand-row-text">
       <strong>{{ b.name }}</strong>
@@ -18,11 +24,12 @@
     </div>
     <div class="brand-row-side">
       {% if b.has_balance %}<span class="pill pill-pine">{{ b.balance }}</span>{% else %}<span class="pill pill-muted">{{ b.balance }}</span>{% endif %}
-      <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg>
+      <svg class="icon" aria-hidden="true"><use href="/static/icons.svg?v=3#i-arrow-right"></use></svg>
     </div>
   </a>
   {% endfor %}
 </section>
+<p class="m-card m-empty filter-empty" data-filter-empty hidden>No brands match that search. Try another name or reward rate.</p>
 {% else %}
 <section class="m-card m-empty">
   <p class="overline">Coming soon</p>

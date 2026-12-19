@@ -33,6 +33,9 @@ impl Env {
             session_days: 30,
             cookie_secure: false,
             seed_on_empty: false,
+            winback_cooldown_days: 45,
+            winback_max_per_180_days: 2,
+            winback_max_per_run: 50,
         };
         Self {
             _dir: dir,
@@ -571,24 +574,50 @@ async fn winback_flags_once_per_overdue_stretch_and_rewards_new_period() {
     assert_eq!(env.count("overdue_flags").await, 0);
 
     // 18 days after that purchase (median gap still 12 days) they are overdue again,
-    // and this is a new overdue period, so a second win-back is issued.
+    // but the 45-day reward cooldown keeps win-backs occasional — no second reward yet.
     let later = NOW + 18 * DAY + 3 * 3600;
     let third = winback::run_winback_check(&env.pool, &env.cfg, &model, later)
         .await
         .unwrap();
     assert_eq!(third.overdue, 1);
-    assert_eq!(third.issued, 1);
+    assert_eq!(third.issued, 0);
+    assert_eq!(third.suppressed_cooldown, 1);
     assert_eq!(third.already_rewarded, 0);
+    assert_eq!(env.count("winbacks").await, 1);
+    assert_eq!(env.balance(customer, brand).await, 5_000 + 6_250);
+
+    // Once the cooldown has passed, the still-unrewarded stretch gets its reward.
+    let after_cooldown = NOW + 50 * DAY + 3 * 3600;
+    let fourth = winback::run_winback_check(&env.pool, &env.cfg, &model, after_cooldown)
+        .await
+        .unwrap();
+    assert_eq!(fourth.overdue, 1);
+    assert_eq!(fourth.issued, 1);
+    assert_eq!(fourth.suppressed_cooldown, 0);
     assert_eq!(env.count("winbacks").await, 2);
     assert_eq!(env.balance(customer, brand).await, 5_000 + 6_250 + 5_000);
 
-    // And that second period is itself only rewarded once.
-    let fourth = winback::run_winback_check(&env.pool, &env.cfg, &model, later + 600)
+    // That stretch is still only rewarded once.
+    let repeat = winback::run_winback_check(&env.pool, &env.cfg, &model, after_cooldown + 600)
         .await
         .unwrap();
-    assert_eq!(fourth.issued, 0);
-    assert_eq!(fourth.already_rewarded, 1);
+    assert_eq!(repeat.issued, 0);
+    assert_eq!(repeat.already_rewarded, 1);
     assert_eq!(env.count("winbacks").await, 2);
+
+    // A fresh purchase starts a new stretch, but two rewards already landed inside
+    // the 180-day window, so the frequency guard blocks a third even after cooldown.
+    env.raw_purchase(customer, brand, product, 125_000, NOW + 50 * DAY + 6 * 3600)
+        .await;
+    let capped_at = NOW + 96 * DAY + 8 * 3600;
+    let fifth = winback::run_winback_check(&env.pool, &env.cfg, &model, capped_at)
+        .await
+        .unwrap();
+    assert_eq!(fifth.overdue, 1);
+    assert_eq!(fifth.issued, 0);
+    assert_eq!(fifth.suppressed_frequency, 1);
+    assert_eq!(env.count("winbacks").await, 2);
+    assert_eq!(env.balance(customer, brand).await, 5_000 + 6_250 + 5_000);
 }
 
 #[tokio::test]
@@ -1881,6 +1910,72 @@ async fn intelligence_trains_persists_and_reports_ml_signals() {
     assert!(report.product_affinity[0].lift > 1.0);
     assert!(report.budget_forecast.days_in_month >= 28);
 
+    // Expanded ML suite: response forecast, demand/frequency, win-back scoring and budget plan.
+    assert!(report.response_model.version >= 1);
+    assert!(report.response_model.weeks >= 3);
+    assert!(report.response_model.samples >= 3);
+    assert!(report.budget_plan.forecast_next_30d_sales_paise > 0);
+    assert!(report.budget_plan.forecast_next_90d_sales_paise > 0);
+    assert!(!report.products.is_empty());
+    assert!(report.products.iter().any(|p| p.name == "Monsoon Malabar"));
+    assert!(report.products[0].units_90d > 0);
+    assert!(report.products[0].unique_buyers_90d > 0);
+    assert!(report.products[0].forecast_30d_units >= 0.0);
+    assert!(report.products[0].top_buyers.len() <= 3);
+    assert!(report
+        .customers
+        .iter()
+        .all(|c| c.orders_per_month > 0.0 && c.favourite_share_pct > 0.0));
+    assert!(report
+        .budget_plan
+        .reasons
+        .iter()
+        .any(|r| r.contains("Sales forecast")));
+    assert!(report.budget_plan.recommended_budget_paise > 0);
+    assert!(report.budget_plan.recommended_cap_paise > 0);
+    assert!(report.budget_plan.recommended_winback_paise > 0);
+    assert_eq!(
+        report.winback_plan.policy.cooldown_days,
+        env.cfg.winback_cooldown_days
+    );
+    assert_eq!(
+        report.winback_plan.policy.max_per_180_days,
+        env.cfg.winback_max_per_180_days
+    );
+    assert_eq!(
+        report.winback_plan.eligible_count
+            + report.winback_plan.suppressed_cooldown
+            + report.winback_plan.suppressed_frequency
+            + report.winback_plan.suppressed_value,
+        report.winback_plan.decisions.len()
+    );
+
+    let kinds: i64 =
+        sqlx::query_scalar("SELECT COUNT(DISTINCT model_kind) FROM ml_models WHERE brand_id = ?")
+            .bind(brand)
+            .fetch_one(&env.pool)
+            .await
+            .unwrap();
+    assert_eq!(kinds, 3);
+
+    // Applying the recommendation writes this month's budget + cap and the brand win-back reward.
+    intelligence::apply_budget_plan(&env.pool, brand, &report.budget_plan, NOW + 120)
+        .await
+        .unwrap();
+    let saved: (i64, i64, i64) = sqlx::query_as(
+        "SELECT b.budget_paise, b.per_customer_cap_paise, br.winback_paise
+         FROM budgets b JOIN brands br ON br.id = b.brand_id
+         WHERE b.brand_id = ? AND b.month = ?",
+    )
+    .bind(brand)
+    .bind(month_key(NOW + 120))
+    .fetch_one(&env.pool)
+    .await
+    .unwrap();
+    assert_eq!(saved.0, report.budget_plan.recommended_budget_paise);
+    assert_eq!(saved.1, report.budget_plan.recommended_cap_paise);
+    assert_eq!(saved.2, report.budget_plan.recommended_winback_paise);
+
     // The learned model is blended into the win-back sweep and persists flags.
     let rule = GapRuleModel::new(env.cfg.churn_margin_pct);
     let summary = winback::run_winback_check_hybrid(&env.pool, &env.cfg, &rule, NOW + 180)
@@ -1893,4 +1988,81 @@ async fn intelligence_trains_persists_and_reports_ml_signals() {
         .await
         .unwrap();
     assert!(flags >= 5);
+}
+
+#[tokio::test]
+async fn ml_budget_plan_flags_low_and_high_budgets_with_exact_recommendations() {
+    let env = Env::new().await;
+    let product_owner = env
+        .brand(
+            "Low Budget",
+            Some(("percent", 1000)),
+            Some((1_000, 1_000)),
+            5_000,
+            90,
+        )
+        .await;
+    let high_brand = env
+        .brand(
+            "High Budget",
+            Some(("percent", 1000)),
+            Some((100_000_000, 10_000_000)),
+            5_000,
+            90,
+        )
+        .await;
+    let name = env.customer("Regular Buyer").await;
+    let product_a = env.product(product_owner, "Daily Brew", 50_000).await;
+    let product_b = env.product(high_brand, "Daily Brew", 50_000).await;
+    for j in 0..8i64 {
+        let at = NOW - (2 + j * 12) * DAY;
+        env.raw_purchase(name, product_owner, product_a, 50_000, at)
+            .await;
+        env.raw_purchase(name, high_brand, product_b, 50_000, at)
+            .await;
+    }
+    let low_model = auth::load_brand(&env.pool, product_owner).await.unwrap();
+    let high_model = auth::load_brand(&env.pool, high_brand).await.unwrap();
+    let low_report = intelligence::build_report(&env.pool, &low_model, &env.cfg, NOW)
+        .await
+        .unwrap();
+    let high_report = intelligence::build_report(&env.pool, &high_model, &env.cfg, NOW)
+        .await
+        .unwrap();
+
+    assert_eq!(low_report.budget_plan.health, "low");
+    assert_eq!(low_report.budget_plan.action, "increase");
+    assert!(
+        low_report.budget_plan.recommended_budget_paise > 1_000,
+        "low budget must be raised: {}",
+        low_report.budget_plan.recommended_budget_paise
+    );
+    assert_eq!(high_report.budget_plan.health, "high");
+    assert_eq!(high_report.budget_plan.action, "reduce");
+    assert!(
+        high_report.budget_plan.recommended_budget_paise < 100_000_000,
+        "high budget must be reduced: {}",
+        high_report.budget_plan.recommended_budget_paise
+    );
+    assert!(high_report.budget_plan.projected_fee_income_paise > 0);
+    assert!(high_report.budget_plan.forecast_next_30d_sales_paise > 0);
+
+    intelligence::apply_budget_plan(&env.pool, product_owner, &low_report.budget_plan, NOW)
+        .await
+        .unwrap();
+    let (budget, cap): (i64, i64) = sqlx::query_as(
+        "SELECT budget_paise, per_customer_cap_paise FROM budgets WHERE brand_id = ? AND month = ?",
+    )
+    .bind(product_owner)
+    .bind(month_key(NOW))
+    .fetch_one(&env.pool)
+    .await
+    .unwrap();
+    assert_eq!(budget, low_report.budget_plan.recommended_budget_paise);
+    assert_eq!(cap, low_report.budget_plan.recommended_cap_paise);
+    let brand_row = auth::load_brand(&env.pool, product_owner).await.unwrap();
+    assert_eq!(
+        brand_row.winback_paise,
+        low_report.budget_plan.recommended_winback_paise
+    );
 }

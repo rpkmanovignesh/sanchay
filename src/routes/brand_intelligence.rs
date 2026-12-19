@@ -13,7 +13,10 @@ use serde_json::json;
 use super::{AppError, BrandUser};
 use crate::audit;
 use crate::cookies;
-use crate::intelligence::{self, CustomerInsight, IntelligenceReport};
+use crate::intelligence::{
+    self, BudgetPlan, CustomerInsight, IntelligenceReport, ProductForecast, ResponseModelInfo,
+    WinbackDecision, WinbackPolicy,
+};
 use crate::money::{format_paise, format_percent, input_value, parse_rupees};
 use crate::rewards::{self, AdjustError};
 use crate::timeutil::{fmt_date, fmt_datetime, fmt_month_label, month_key, now_ts};
@@ -23,6 +26,7 @@ pub fn router() -> Router<AppState> {
     Router::new()
         .route("/brand/intelligence", get(intelligence_page))
         .route("/brand/intelligence/retrain", post(retrain))
+        .route("/brand/intelligence/apply-plan", post(apply_plan))
         .route("/brand/customers", get(customers_page))
         .route("/brand/customers/adjust", post(adjust_submit))
         .route("/brand/fees", get(fees_page))
@@ -135,6 +139,104 @@ struct IntelligencePage {
     recommendations: Vec<String>,
     has_recommendations: bool,
     has_customers: bool,
+    response: ResponseView,
+    plan: PlanView,
+    has_products: bool,
+    products: Vec<ProductRow>,
+    has_winback: bool,
+    winback_rows: Vec<WinbackRow>,
+    winback_shown: usize,
+    winback_total: usize,
+    winback_more: usize,
+    winback_policy: WinbackPolicyView,
+}
+
+struct ResponseView {
+    algorithm: String,
+    version: i64,
+    trained_at: String,
+    weeks: usize,
+    samples: usize,
+    mae: String,
+    mape: String,
+    r2: String,
+    confidence: String,
+    reward_rate: String,
+    avg_weekly_revenue: String,
+    avg_weekly_reward: String,
+    fallback: bool,
+}
+
+struct PlanView {
+    health_label: String,
+    health_class: &'static str,
+    verdict: String,
+    current_budget: String,
+    current_cap: String,
+    current_winback: String,
+    recommended_budget: String,
+    recommended_cap: String,
+    recommended_winback: String,
+    forecast_30: String,
+    forecast_90: String,
+    projected_spend: String,
+    projected_fee: String,
+    projected_roas: String,
+    winback_net: String,
+    winback_lift: String,
+    reasons: Vec<String>,
+    needs_apply: bool,
+}
+
+struct ProductRow {
+    name: String,
+    units_30d: i64,
+    units_90d: i64,
+    unique_buyers: usize,
+    repeat_buyers: usize,
+    avg_orders: String,
+    frequency: String,
+    revenue: String,
+    share: String,
+    growth: String,
+    growth_positive: bool,
+    forecast_units: String,
+    forecast_revenue: String,
+    top_buyers: String,
+}
+
+struct WinbackRow {
+    name: String,
+    email: String,
+    status_label: String,
+    status_class: &'static str,
+    churn: String,
+    reactivation: String,
+    expected_value: String,
+    net_value: String,
+    clv: String,
+    reason: String,
+    next_eligible: String,
+    has_next_eligible: bool,
+}
+
+struct WinbackPolicyView {
+    algorithm: String,
+    version: i64,
+    trained_at: String,
+    outcomes_observed: usize,
+    outcomes_reactivated: usize,
+    empirical_success: String,
+    uplift_odds: String,
+    reward_elasticity: String,
+    fallback: bool,
+    cooldown_days: i64,
+    max_per_180_days: i64,
+    max_per_run: i64,
+    eligible_count: usize,
+    suppressed_cooldown: usize,
+    suppressed_frequency: usize,
+    suppressed_value: usize,
 }
 
 struct FeatureWeightRow {
@@ -207,6 +309,138 @@ struct AnomalyRow {
     subject: String,
     detail: String,
     when: String,
+}
+
+fn response_view(r: &ResponseModelInfo) -> ResponseView {
+    ResponseView {
+        algorithm: r.algorithm.replace('_', " "),
+        version: r.version,
+        trained_at: fmt_datetime(r.trained_at),
+        weeks: r.weeks,
+        samples: r.samples,
+        mae: format_paise(r.mae_paise),
+        mape: format!("{:.1}%", r.mape_pct),
+        r2: format!("{:.2}", r.r2),
+        confidence: format!("{:.0}%", r.forecast_confidence_pct),
+        reward_rate: format!("{:.1}%", r.effective_reward_rate_bps as f64 / 100.0),
+        avg_weekly_revenue: format_paise(r.avg_weekly_revenue_paise),
+        avg_weekly_reward: format_paise(r.avg_weekly_reward_paise),
+        fallback: r.fallback,
+    }
+}
+
+fn plan_view(plan: &BudgetPlan) -> PlanView {
+    let (health_label, health_class) = match plan.health.as_str() {
+        "low" => ("Budget low", "pill-marigold"),
+        "high" => ("Budget high", "pill-risk"),
+        "balanced" => ("Balanced", "pill-pine"),
+        _ => ("No budget", "pill-muted"),
+    };
+    let needs_apply = plan.current_budget_paise != Some(plan.recommended_budget_paise)
+        || plan.current_cap_paise != Some(plan.recommended_cap_paise)
+        || plan.current_winback_paise != plan.recommended_winback_paise;
+    PlanView {
+        health_label: health_label.to_string(),
+        health_class,
+        verdict: plan.verdict.clone(),
+        current_budget: plan
+            .current_budget_paise
+            .map(format_paise)
+            .unwrap_or_else(|| "Not set".into()),
+        current_cap: plan
+            .current_cap_paise
+            .map(format_paise)
+            .unwrap_or_else(|| "Not set".into()),
+        current_winback: format_paise(plan.current_winback_paise),
+        recommended_budget: format_paise(plan.recommended_budget_paise),
+        recommended_cap: format_paise(plan.recommended_cap_paise),
+        recommended_winback: format_paise(plan.recommended_winback_paise),
+        forecast_30: format_paise(plan.forecast_next_30d_sales_paise),
+        forecast_90: format_paise(plan.forecast_next_90d_sales_paise),
+        projected_spend: format_paise(plan.projected_reward_spend_paise),
+        projected_fee: format_paise(plan.projected_fee_income_paise),
+        projected_roas: format!("{:.2}×", plan.projected_roas),
+        winback_net: format_paise(plan.winback_expected_net_paise),
+        winback_lift: format_paise(plan.winback_lift_paise),
+        reasons: plan.reasons.clone(),
+        needs_apply,
+    }
+}
+
+fn product_rows(products: &[ProductForecast]) -> Vec<ProductRow> {
+    products
+        .iter()
+        .map(|p| ProductRow {
+            name: p.name.clone(),
+            units_30d: p.units_30d,
+            units_90d: p.units_90d,
+            unique_buyers: p.unique_buyers_90d,
+            repeat_buyers: p.repeat_buyers_90d,
+            avg_orders: format!("{:.1}", p.avg_orders_per_buyer),
+            frequency: if p.frequency_per_month > 0.0 {
+                format!("{:.1}×/mo", p.frequency_per_month)
+            } else {
+                "—".into()
+            },
+            revenue: format_paise(p.revenue_30d_paise),
+            share: format!("{:.1}%", p.revenue_share_pct),
+            growth: format!("{:+.1}%", p.growth_pct),
+            growth_positive: p.growth_pct >= 0.0,
+            forecast_units: format!("{:.1}", p.forecast_30d_units),
+            forecast_revenue: format_paise(p.forecast_30d_revenue_paise),
+            top_buyers: if p.top_buyers.is_empty() {
+                "—".to_string()
+            } else {
+                p.top_buyers.join(", ")
+            },
+        })
+        .collect()
+}
+
+fn winback_row(d: &WinbackDecision) -> WinbackRow {
+    let (status_label, status_class) = match d.status.as_str() {
+        "eligible" => ("Eligible", "pill-pine"),
+        "cooldown" => ("In cooldown", "pill-marigold"),
+        "frequency" => ("Frequency cap", "pill-marigold"),
+        "low_value" => ("Below value bar", "pill-muted"),
+        _ => (d.status.as_str(), "pill-muted"),
+    };
+    WinbackRow {
+        name: d.name.clone(),
+        email: d.email.clone(),
+        status_label: status_label.to_string(),
+        status_class,
+        churn: format!("{:.0}%", d.churn_probability * 100.0),
+        reactivation: format!("{:.0}%", d.reactivation_probability * 100.0),
+        expected_value: format_paise(d.expected_value_paise),
+        net_value: format_paise(d.net_value_paise),
+        clv: format_paise(d.clv_180_paise),
+        reason: d.reason.clone(),
+        next_eligible: d.next_eligible_at.map(fmt_date).unwrap_or_default(),
+        has_next_eligible: d.next_eligible_at.is_some(),
+    }
+}
+
+fn winback_policy_view(p: &WinbackPolicy, report: &IntelligenceReport) -> WinbackPolicyView {
+    let _ = report;
+    WinbackPolicyView {
+        algorithm: p.algorithm.replace('_', " "),
+        version: p.version,
+        trained_at: fmt_datetime(p.trained_at),
+        outcomes_observed: p.outcomes_observed,
+        outcomes_reactivated: p.outcomes_reactivated,
+        empirical_success: format!("{:.1}%", p.empirical_success_pct),
+        uplift_odds: format!("{:.2}×", p.uplift_odds),
+        reward_elasticity: format!("{:.2}", p.reward_elasticity),
+        fallback: p.fallback,
+        cooldown_days: p.cooldown_days,
+        max_per_180_days: p.max_per_180_days,
+        max_per_run: p.max_per_run,
+        eligible_count: report.winback_plan.eligible_count,
+        suppressed_cooldown: report.winback_plan.suppressed_cooldown,
+        suppressed_frequency: report.winback_plan.suppressed_frequency,
+        suppressed_value: report.winback_plan.suppressed_value,
+    }
 }
 
 fn forecast_view(report: &IntelligenceReport) -> ForecastView {
@@ -345,6 +579,21 @@ async fn intelligence_page(
         .collect();
 
     let m = &report.model.metrics;
+    let response = response_view(&report.response_model);
+    let plan = plan_view(&report.budget_plan);
+    let products = product_rows(&report.products);
+    let mut ranked: Vec<&WinbackDecision> = report.winback_plan.decisions.iter().collect();
+    ranked.sort_by_key(|d| match d.status.as_str() {
+        "eligible" => 0,
+        "cooldown" => 1,
+        "frequency" => 2,
+        "low_value" => 3,
+        _ => 4,
+    });
+    let winback_total = ranked.len();
+    let winback_rows: Vec<WinbackRow> = ranked.iter().take(8).map(|d| winback_row(d)).collect();
+    let winback_more = winback_total.saturating_sub(winback_rows.len());
+    let winback_policy = winback_policy_view(&report.winback_plan.policy, &report);
     let flash = cookies::read_flash(&headers).unwrap_or_default();
     let page = IntelligencePage {
         brand_name: brand.name.clone(),
@@ -386,6 +635,16 @@ async fn intelligence_page(
         has_recommendations: !report.recommendations.is_empty(),
         recommendations: report.recommendations,
         has_customers: report.portfolio.customers > 0,
+        response,
+        plan,
+        has_products: !products.is_empty(),
+        products,
+        has_winback: !winback_rows.is_empty(),
+        winback_shown: winback_rows.len(),
+        winback_rows,
+        winback_total,
+        winback_more,
+        winback_policy,
     };
     Ok(cookies::render(&headers, page))
 }
@@ -395,7 +654,8 @@ async fn retrain(
     BrandUser(brand): BrandUser,
 ) -> Result<Response, AppError> {
     let now = now_ts();
-    let artifact = intelligence::train_and_save_model(&state.pool, brand.id, now).await?;
+    let (artifact, response, winback) =
+        intelligence::retrain_all_for_brand(&state.pool, brand.id, now).await?;
     let _ = audit::record(
         &state.pool,
         brand.id,
@@ -403,18 +663,70 @@ async fn retrain(
         brand.id,
         "model_retrained",
         &format!(
-            "Churn model retrained (v{}, {} training snapshots)",
-            artifact.version, artifact.samples
+            "All models retrained: churn v{} on {} snapshots, response v{} over {} weeks, win-back v{}",
+            artifact.version, artifact.samples, response.version, response.weeks, winback.version
         ),
-        Some(json!({"version": artifact.version, "samples": artifact.samples})),
+        Some(json!({
+            "churn_version": artifact.version,
+            "response_version": response.version,
+            "winback_version": winback.version,
+        })),
     )
     .await;
     Ok(flash_redirect(
         &state,
         "/brand/intelligence",
         &format!(
-            "Model retrained: version {} on {} historical snapshots.",
-            artifact.version, artifact.samples
+            "Models retrained: churn v{}, response v{}, win-back v{}.",
+            artifact.version, response.version, winback.version
+        ),
+    ))
+}
+
+async fn apply_plan(
+    State(state): State<AppState>,
+    BrandUser(brand): BrandUser,
+) -> Result<Response, AppError> {
+    let now = now_ts();
+    let report = intelligence::build_report(&state.pool, &brand, &state.cfg, now).await?;
+    let plan = &report.budget_plan;
+    intelligence::apply_budget_plan(&state.pool, brand.id, plan, now).await?;
+    let _ = audit::record(
+        &state.pool,
+        brand.id,
+        "brand",
+        brand.id,
+        "budget_plan_applied",
+        &format!(
+            "Applied ML budget plan: budget {} (was {}), cap {} (was {}), win-back {} (was {})",
+            format_paise(plan.recommended_budget_paise),
+            plan.current_budget_paise
+                .map(format_paise)
+                .unwrap_or_else(|| "not set".into()),
+            format_paise(plan.recommended_cap_paise),
+            plan.current_cap_paise
+                .map(format_paise)
+                .unwrap_or_else(|| "not set".into()),
+            format_paise(plan.recommended_winback_paise),
+            format_paise(plan.current_winback_paise),
+        ),
+        Some(json!({
+            "budget_paise": plan.recommended_budget_paise,
+            "cap_paise": plan.recommended_cap_paise,
+            "winback_paise": plan.recommended_winback_paise,
+            "health": plan.health,
+            "action": plan.action,
+        })),
+    )
+    .await;
+    Ok(flash_redirect(
+        &state,
+        "/brand/intelligence",
+        &format!(
+            "Plan applied for this month: {} budget, {} per-customer cap, {} win-back reward.",
+            format_paise(plan.recommended_budget_paise),
+            format_paise(plan.recommended_cap_paise),
+            format_paise(plan.recommended_winback_paise)
         ),
     ))
 }

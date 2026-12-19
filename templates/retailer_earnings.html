@@ -2,15 +2,20 @@
 {% block title %}Earnings & payouts{% endblock %}
 {% block content %}
 <header class="page-head">
-  <div>
-    <p class="overline">Earnings ledger</p>
+  <div class="page-head-copy">
+    <p class="eyebrow">Earnings ledger · paid &amp; owed</p>
     <h1 class="display">Every <em>rupee</em> tracked</h1>
     <p class="lede">Commission and monthly volume bonuses owed by each brand, plus every payout the brands have recorded against your account.</p>
   </div>
-  <a class="btn btn-pine" href="/retailer/sell">Log a sale</a>
+  <div class="head-actions">
+    <a class="btn btn-pine" href="/retailer/sell">
+      <svg class="icon" aria-hidden="true"><use href="/static/icons.svg?v=3#i-sell"></use></svg>
+      Log a sale
+    </a>
+  </div>
 </header>
 
-<section class="stat-strip">
+<section class="stat-strip" data-reveal>
   <div>
     <p class="overline">Owed to you</p>
     <strong>{{ owed }}</strong>
@@ -33,73 +38,78 @@
   </div>
 </section>
 
-<section class="split">
-  <article class="card table-card">
+<article class="card table-card" data-reveal>
+  <div class="card-head">
+    <div>
+      <p class="overline">Newest first</p>
+      <h2 class="card-title">Earnings</h2>
+    </div>
+    <span class="muted small">last 100</span>
+  </div>
+  {% if has_earnings %}
+  <div class="table-scroll">
+    <table class="ledger">
+      <thead>
+        <tr><th>When</th><th>Brand</th><th>Type</th><th>Detail</th><th>Month</th><th class="num">Amount</th><th>Status</th></tr>
+      </thead>
+      <tbody>
+        {% for e in earnings %}
+        <tr>
+          <td class="muted nowrap">{{ e.when }}</td>
+          <td><strong>{{ e.brand }}</strong></td>
+          <td class="nowrap">{{ e.kind_label }}</td>
+          <td>{{ e.note }}</td>
+          <td class="muted nowrap">{{ e.period }}</td>
+          <td class="num"><span class="credit">{{ e.amount }}</span></td>
+          <td><span class="pill {{ e.status_class }}">{{ e.status_label }}</span><span class="sub">{{ e.status_detail }}</span></td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <p class="empty">No earnings yet. Log your first attributed sale and the commission will show up here.</p>
+  {% endif %}
+</article>
+
+<section class="split-grid section-gap">
+  <article class="card" data-reveal>
     <div class="card-head">
       <div>
-        <p class="overline">Newest first</p>
-        <h2 class="card-title">Earnings</h2>
+        <p class="overline">Settlements</p>
+        <h2 class="card-title">Payout history</h2>
       </div>
-      <span class="muted small">last 100</span>
+      <span class="muted small">last 50</span>
     </div>
-    {% if has_earnings %}
-    <div class="table-scroll">
-      <table class="ledger">
-        <thead>
-          <tr><th>When</th><th>Brand</th><th>Type</th><th>Detail</th><th>Month</th><th class="num">Amount</th><th>Status</th></tr>
-        </thead>
-        <tbody>
-          {% for e in earnings %}
-          <tr>
-            <td class="muted nowrap">{{ e.when }}</td>
-            <td><strong>{{ e.brand }}</strong></td>
-            <td class="nowrap">{{ e.kind_label }}</td>
-            <td>{{ e.note }}</td>
-            <td class="muted nowrap">{{ e.period }}</td>
-            <td class="num"><span class="credit">{{ e.amount }}</span></td>
-            <td><span class="pill {{ e.status_class }}">{{ e.status_label }}</span><span class="sub">{{ e.status_detail }}</span></td>
-          </tr>
-          {% endfor %}
-        </tbody>
-      </table>
-    </div>
+    {% if has_payouts %}
+    <ul class="feed">
+      {% for p in payouts %}
+      <li>
+        <div class="feed-main">
+          <strong>{{ p.brand }}</strong>
+          <span>Ref: {{ p.reference }}{% if p.has_note %} · {{ p.note }}{% endif %}</span>
+          <span class="feed-when">{{ p.when }}</span>
+        </div>
+        <div class="feed-side"><span class="credit">{{ p.amount }}</span></div>
+      </li>
+      {% endfor %}
+    </ul>
     {% else %}
-    <p class="empty">No earnings yet. Log your first attributed sale and the commission will show up here.</p>
+    <p class="empty">No payouts recorded yet. When a brand pays what it owes, the payout reference and date appear here.</p>
     {% endif %}
   </article>
 
-  <aside class="stack">
-    <article class="card">
+  <div class="stack">
+    <article class="card" data-reveal>
       <div class="card-head">
         <div>
-          <p class="overline">Settlements</p>
-          <h2 class="card-title">Payout history</h2>
+          <p class="overline">Account security</p>
+          <h2 class="card-title">Change password</h2>
         </div>
-        <span class="muted small">last 50</span>
+        <span class="mono mono-soft" aria-hidden="true"><svg class="icon"><use href="/static/icons.svg?v=3#i-shield"></use></svg></span>
       </div>
-      {% if has_payouts %}
-      <ul class="feed">
-        {% for p in payouts %}
-        <li>
-          <div class="feed-main">
-            <strong>{{ p.brand }}</strong>
-            <span>Ref: {{ p.reference }}{% if p.has_note %} · {{ p.note }}{% endif %}</span>
-            <span class="feed-when">{{ p.when }}</span>
-          </div>
-          <div class="feed-side"><span class="credit">{{ p.amount }}</span></div>
-        </li>
-        {% endfor %}
-      </ul>
-      {% else %}
-      <p class="empty">No payouts recorded yet. When a brand pays what it owes, the payout reference and date appear here.</p>
-      {% endif %}
-    </article>
-
-    <article class="card">
-      <p class="overline">Account security</p>
-      <h2 class="card-title">Change password</h2>
       <p class="caption">Changing your password signs out every other session for this retailer account.</p>
-      <form method="post" action="/retailer/password" class="stack">
+      <form method="post" action="/retailer/password" class="form mt">
         <label class="field">
           <span>Current password</span>
           <input class="input" type="password" name="current_password" required autocomplete="current-password">
@@ -113,10 +123,10 @@
       </form>
     </article>
 
-    <article class="card quiet-card">
+    <article class="card quiet-card" data-reveal>
       <p class="overline">How payouts work</p>
-      <p class="caption">A brand records a payout when it settles everything currently owed on that brand link. The payout marks those earnings paid and stores the bank reference or transfer note. Sanchay is the record of what is owed and paid — it never moves money itself.</p>
+      <p class="caption mt">A brand records a payout when it settles everything currently owed on that brand link. The payout marks those earnings paid and stores the bank reference or transfer note. Sanchay is the record of what is owed and paid — it never moves money itself.</p>
     </article>
-  </aside>
+  </div>
 </section>
 {% endblock %}

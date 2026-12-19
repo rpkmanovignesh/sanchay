@@ -9,6 +9,9 @@ services:
       BIND_ADDR: 0.0.0.0:8080
       PLATFORM_FEE_BPS: "1000"
       CHURN_MARGIN_PCT: "25"
+      WINBACK_COOLDOWN_DAYS: "45"
+      WINBACK_MAX_PER_180_DAYS: "2"
+      WINBACK_MAX_PER_RUN: "50"
       SESSION_DAYS: "30"
       # Set to "true" when serving over HTTPS so session cookies get the Secure flag.
       COOKIE_SECURE: "false"

@@ -13,7 +13,7 @@ Customers get one quiet place to see balances across brands, mobile web and nati
 - **Retailer desk:** desktop web dashboard for linked shops (overview, attributed sales, earnings, payouts).
 - **Customer app:** mobile-first web app plus a native Kotlin / Jetpack Compose Android app.
 - **Security:** hashed sessions/API keys, Argon2id, strict CSP/security headers, CSRF origin checks, HTTPS enforcement, rate limiting/lockout, body limits/timeouts, and **hybrid post-quantum sealed envelopes** (`X25519 + ML-KEM-768` + XChaCha20-Poly1305) on the API.
-- **Intelligence core:** pure-Rust machine learning on each brand's purchase history — churn propensity (hybrid rule + trained logistic model), RFM k-means segmentation, CLV/next-purchase forecasts, budget run-rate forecasting, product affinity and anomaly detection — persisted per brand in SQLite.
+- **Intelligence core:** pure-Rust machine learning on each brand's purchase history — churn propensity (hybrid rule + trained logistic model), RFM k-means segmentation, CLV/next-purchase forecasts, weekly sales-response forecasting, learned budget/cap/win-back recommendations, product demand and purchase-frequency forecasts, win-back reactivation/uplift scoring, budget run-rate forecasting, product affinity and anomaly detection — persisted per brand in SQLite.
 - **API service:** documented JSON APIs for manufacturers and retailers, plus the existing customer API, in [`docs/API.md`](docs/API.md).
 - **Deployment:** single Docker image / `docker compose`, plus GitHub Actions for backend checks and the Android debug APK.
 
@@ -80,9 +80,9 @@ src/
   ledger.rs      append-only credit ledger, balance, platform fee recording
   expiry.rs      FIFO lot expiry sweep
   churn.rs       Features, ChurnModel trait, GapRuleModel (+ unit tests)
-  intelligence.rs  trained churn model, RFM k-means, CLV, budget forecast, affinity, anomalies
+  intelligence.rs  trained churn, sales-response, win-back, demand/frequency, segments, budget plan, affinity, anomalies
   audit.rs       append-only brand audit trail helper
-  winback.rs     overdue check + automatic win-back issuance
+  winback.rs     overdue check, value/cadence guards + automatic win-back issuance
   auth.rs        Argon2id passwords, hashed sessions/API keys, limiter, validation
   pqc.rs         hybrid X25519 + ML-KEM-768 + XChaCha20-Poly1305 seal/open
   seed.rs        deterministic demo data
@@ -91,7 +91,7 @@ src/
   timeutil.rs    unix-second date helpers
 migrations/      SQLite schema (0001_init, 0002_retailers, 0003_security, 0004_intelligence_audit)
 templates/       Askama templates — landing page, brand desk, retailer desk, mobile web
-static/          app.css, self-hosted fonts, SVG mark/favicon
+static/          Marigold Ledger CSS, icons sprite, WebGL pulse script, self-hosted fonts, SVG mark/favicon
 docs/API.md      manufacturer, retailer, customer and PQC API reference
 SECURITY.md      security controls, PQC protocol and production checklist
 tests/           integration tests against real temporary SQLite DBs
@@ -111,8 +111,8 @@ Dockerfile, docker-compose.yml
 - **Products**: add products, pause/resume them.
 - **Retailers**: invite a shop by email with per-link percent-basis-point or fixed-paise commission plus optional monthly volume bonus; edit terms for future sales, pause/resume, inspect sales/earnings, and record payouts with reference + note that settle all owed earnings for that brand+retailer.
 - **Reward settings**: percent (basis points, accepts `7.5`) or fixed (rupees) rule, monthly budget, per-customer monthly cap, fixed win-back reward, credit expiry days, and retailer programme defaults. Shows only the active API key prefix and has a **Rotate API key** button (new key shown once; old keys revoked).
-- **Win-back**: overdue customers with the model's risk score, days since last purchase, usual gap and the plain-English reason; status per customer (sent, or waiting on budget / cap / next run); table of win-back rewards sent; **Run check now** button.
-- **Intelligence**: model card (algorithm, version, training samples, AUC/accuracy/precision/recall/F1 and tuned threshold, logistic feature weights), portfolio metrics (active customers, repeat rate, average CLV, average churn risk), budget run-rate forecast, RFM segments, top-risk customers with next-purchase / CLV estimates, product affinity pairs, anomaly alerts and prioritised recommendations; **Retrain model** button.
+- **Win-back**: overdue customers with the model's risk score, days since last purchase, usual gap and the plain-English reason; learned win-back policy card (uplift, success rate, cooldown/frequency limits, eligible vs suppressed counts), per-customer model verdict (eligible, cooldown, frequency cap, below value bar) with expected value and net after reward, current budget-fit plan with **Apply recommended plan**, status per customer (sent, or waiting on budget / cap / next run), table of win-back rewards sent and **Run check now** button.
+- **Intelligence**: churn model card (algorithm, version, training samples, AUC/accuracy/precision/recall/F1 and tuned threshold, logistic feature weights), portfolio metrics, sales-response forecast card (next 30/90-day sales, MAPE, MAE, R², confidence and learned reward economics), **budget autopilot** plan (low/high/balanced verdict, exact recommended budget/cap/win-back amounts, projected reward spend, platform fees, ROAS and win-back lift, reasons, one-click apply), product demand and frequency table (units, buyers, repeat buyers, orders/buyer, frequency, revenue, share, growth, 30-day forecast and top buyers), win-back decision list, budget run-rate forecast, RFM segments, top-risk customers, product affinity pairs, anomaly alerts and prioritised recommendations; **Retrain model** button retrains all three learned models.
 - **Customers**: searchable customer list with segment, churn-risk band, spend, brand balance, predicted next purchase and CLV, plus **manual credit adjustment** (credit or debit with a reason) recorded as an append-only `adjusted` ledger row — separated from the reward budget and platform fees.
 - **Platform fees**: fees owed at the configured rate (`PLATFORM_FEE_BPS`), totals, monthly breakdown with effective rate and recent fee records.
 - **Audit trail**: append-only log of consequential brand actions (settings, API keys, products, purchases, win-backs, retailer terms/status/payouts, manual adjustments, model retraining, password changes).
@@ -193,8 +193,8 @@ The daily job (and the **Run check now** button) calls `winback::run_winback_che
 1. Build model-agnostic `Features`: purchase count, median and mean gap in days, days since last purchase, average spend, spend trend, last purchase time.
 2. Ask the configured `ChurnModel` for an `Assessment { overdue, risk_score, reason }`.
 3. If overdue: upsert an `overdue_flags` row with the reason; if not overdue: clear any flag.
-4. For an overdue customer, check `winbacks` for `(customer, brand, period_key)` where `period_key` is the customer's **last purchase time**. If a win-back was already sent for this overdue stretch, skip. Otherwise issue the brand's fixed win-back reward through the same budget/cap/fee guardrails; on success insert the `winbacks` row and a brand notification. A skipped win-back is retried on the next run.
-5. A new purchase starts a new period (`period_key` changes), so the customer can be rewarded again only after they lapse again.
+4. For an overdue customer, check `winbacks` for `(customer, brand, period_key)` where `period_key` is the customer's **last purchase time**. If a win-back was already sent for this overdue stretch, skip. Otherwise enforce occasional-reward cadence guards: no second reward within `WINBACK_COOLDOWN_DAYS` (default 45) and at most `WINBACK_MAX_PER_180_DAYS` (default 2) in any rolling 180 days, plus `WINBACK_MAX_PER_RUN` (default 50) per sweep. The hybrid sweep also scores net expected value with the learned win-back model and suppresses low-value candidates. Survivors are issued the brand's fixed win-back reward through the same budget/cap/fee guardrails; on success insert the `winbacks` row and a brand notification. A skipped win-back is retried on the next run.
+5. A new purchase starts a new period (`period_key` changes), so the customer can be rewarded again only after they lapse again and the cooldown/frequency/value guards allow it.
 
 **Stage 1 model — `GapRuleModel`** (`CHURN_MARGIN_PCT`, default 25): with at least 3 purchases, a customer is overdue when
 
@@ -207,13 +207,18 @@ The median is used so one unusual gap (a bulk shop, a holiday) does not distort 
 **Stage 2 — the learned layer (`src/intelligence.rs`):** in addition to the rule seam (`ChurnModel` trait), every brand gets a persisted machine-learning pipeline in pure Rust:
 
 - **Churn propensity:** an L2-regularised logistic regression trained on historical snapshots built from `purchases` (recency pressure, frequency, spend trend, basket size, rhythm irregularity), with a time-ordered holdout, F1-tuned decision threshold and per-feature contributions. Models are versioned in `ml_models` with metrics (AUC, accuracy, precision, recall, F1) and reloaded on demand; cold starts train synchronously and fall back to a rule prior when history is too thin.
-- **Hybrid win-back:** `winback::run_winback_check_hybrid` combines the gap-rule floor with the learned probability so rising-risk customers can be flagged before the fixed margin is crossed; the daily job also retrains every brand's model.
+- **Hybrid win-back:** `winback::run_winback_check_hybrid` combines the gap-rule floor with the learned probability so rising-risk customers can be flagged before the fixed margin is crossed, then applies the win-back decision engine.
+- **Sales response + budget autopilot (`budget_response_v1`):** a ridge autoregression over weekly sales history with a time-ordered holdout forecasts the next 30 and 90 days. A learned reward-response simulation turns that forecast into concrete monthly budget, per-customer cap and fixed win-back recommendations, classifies the current budget as low/high/balanced/unset, projects reward spend, sales lift, net win-back value, platform fee income and ROAS, explains its reasons and can be applied in one click (persisting the current month's budget/cap and the brand's win-back reward, with an audit entry).
+- **Win-back reactivation model (`winback_reactivation_v1`):** empirical-Bayes reactivation odds are learned from observed win-back outcomes (shrunk toward a conservative prior while history is thin), then converted to expected sales lift and net value after reward cost. Candidates are scored with churn probability, expected return chance, CLV and strict cooldown/frequency guards so rewards remain occasional.
+- **Product demand + frequency:** per-customer learned buying rhythm, expected orders/month, 90-day order and spend forecast, favourite-product share; per-product 30/90-day units, unique and repeat buyers, average orders per buyer, purchase frequency per month, revenue share, growth, top buyers and a ridge-trend 30-day unit/revenue forecast.
 - **Segmentation:** k-means over normalised RFM (recency, frequency, monetary) values with deterministic initialisation and plain-language segment names.
 - **Forecasting:** next-purchase timing and customer lifetime value per customer; brand budget run-rate with trailing 7-day average and linear-regression month-end projection.
 - **Product affinity:** association rules (support, confidence, lift) between products bought in the same basket window.
 - **Anomaly detection:** median-based order-value outliers, purchase bursts and retailer sales spikes.
 
-The integration tests cover model training/persistence/versioning, learned churn discrimination, hybrid win-back flagging, manual adjustments and the rule-model swap seam.
+All model artifacts are versioned per brand in `ml_models` (latest 30 versions per kind): `churn_logistic_v1`, `budget_response_v1` and `winback_reactivation_v1`.
+
+The integration tests cover model training/persistence/versioning for all three model kinds, learned churn discrimination, hybrid win-back flagging, win-back cooldown/frequency/value gating, sales-response forecasting, product demand/frequency, low/high budget classification and plan application, manual adjustments and the rule-model swap seam.
 
 ---
 
@@ -235,7 +240,7 @@ Base URL `http://localhost:8080`. Requests and responses are JSON. Errors look l
 
 **Manufacturer & retailer API service:**
 
-- Manufacturer: `/api/v1/manufacturer/auth/{register,login}`, `/me`, `/overview`, `/products`, `/products/{id}/toggle`, `/purchases`, `/retailers`, `/retailers/invite`, `/retailers/{id}`, `/retailers/{id}/{terms,status,payout}`, `/intelligence`, `/intelligence/retrain`, `/customers`, `/customers/adjust`, `/fees`, `/audit`, `/keys`, `/keys/{id}/revoke`.
+- Manufacturer: `/api/v1/manufacturer/auth/{register,login}`, `/me`, `/overview`, `/products`, `/products/{id}/toggle`, `/purchases`, `/retailers`, `/retailers/invite`, `/retailers/{id}`, `/retailers/{id}/{terms,status,payout}`, `/intelligence` (full ML report including response model, budget plan, product forecasts and win-back plan), `/intelligence/retrain` (all three models), `/intelligence/apply-budget` (apply the recommended budget/cap/win-back plan), `/winback/run` (hybrid sweep), `/customers`, `/customers/adjust`, `/fees`, `/audit`, `/keys`, `/keys/{id}/revoke`.
 - Retailer: `/api/v1/retailer/auth/{register,login}`, `/me`, `/overview`, `/brands`, `/sales`, `/earnings`, `/payouts`, `/keys`, `/keys/{id}/revoke`.
 - Post-quantum: `GET /api/v1/security/pqc` publishes the hybrid `X25519 + ML-KEM-768` public key; optional sealed request/response envelopes are described in `docs/API.md`.
 
@@ -312,6 +317,9 @@ Production notes:
 | `BIND_ADDR` | `0.0.0.0:8080` | HTTP listen address |
 | `PLATFORM_FEE_BPS` | `1000` | Platform fee on each reward, in basis points |
 | `CHURN_MARGIN_PCT` | `25` | Overdue margin over the median purchase gap |
+| `WINBACK_COOLDOWN_DAYS` | `45` | Minimum days between two win-back rewards for the same customer + brand |
+| `WINBACK_MAX_PER_180_DAYS` | `2` | Rolling 180-day cap on win-back rewards per customer + brand |
+| `WINBACK_MAX_PER_RUN` | `50` | Maximum win-back rewards a single sweep can send |
 | `SESSION_DAYS` | `30` | Login session lifetime |
 | `COOKIE_SECURE` | `false` | Add `Secure` to cookies and enable HSTS/HTTPS redirect assumptions |
 | `FORCE_HTTPS` | `false` | Redirect plaintext requests (`X-Forwarded-Proto: http`) to HTTPS |
@@ -347,7 +355,7 @@ The production feature set is complete for the locked platform scope; these boun
 - **No QR codes or claim codes.** Purchases are logged in the brand desk form, via `POST /api/v1/purchases` with a per-brand API key, retailer attributed sales, or by a customer redeeming credits.
 - Discounts/percent-off redemptions are not modelled — credits are rupee-denominated and applied against a product's price, with any remainder paid by card.
 - Platform fees are **recorded as owed** per reward and exposed in the brand desk and API; there is no payment collection, invoicing or settlement gateway, and no cross-brand admin console.
-- A custom win-back amount is fixed per brand (not per customer or band); the win-back reward is one per overdue stretch, issued while budget and caps allow.
+- A custom win-back amount is fixed per brand (not per customer or band); the win-back reward is one per overdue stretch, issued while budget, caps and the occasional-reward guards (45-day cooldown default, max 2 per 180 days, value gate on the hybrid sweep) allow.
 - No email/SMS delivery: brand notices appear on the brand desk inbox. Password changes are available for brands, retailers and customers, but email-based password recovery requires an email provider.
 - Access control is single-user per brand account (no team roles).
 - Android ships as a debug APK built in CI, not a signed Play Store release.

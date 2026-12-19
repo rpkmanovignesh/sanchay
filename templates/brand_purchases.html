@@ -2,8 +2,8 @@
 {% block title %}Purchases{% endblock %}
 {% block content %}
 <header class="page-head">
-  <div>
-    <p class="overline">The ledger</p>
+  <div class="page-head-copy">
+    <p class="eyebrow">The ledger · purchases &amp; rewards</p>
     <h1 class="display">Purchases &amp; <em>rewards</em></h1>
     <p class="lede">Log a purchase from the counter or the API — the reward rule, budget and caps apply automatically, and every reward records its platform fee.</p>
   </div>
@@ -11,7 +11,7 @@
 
 <section class="form-grid">
   <div class="stack">
-    <article class="card table-card">
+    <article class="card table-card" data-reveal>
       <div class="card-head">
         <div>
           <p class="overline">Newest first</p>
@@ -23,7 +23,7 @@
       <div class="table-scroll">
         <table class="ledger">
           <thead>
-            <tr><th>When</th><th>Customer</th><th>Product</th><th>Channel</th><th class="num">Amount</th><th class="num">Reward</th><th class="num">Fee</th></tr>
+            <tr><th>When</th><th>Customer</th><th>Product</th><th>Channel</th><th class="num">Amount</th><th class="num">Reward · fee</th></tr>
           </thead>
           <tbody>
             {% for p in purchases %}
@@ -33,8 +33,7 @@
               <td>{{ p.product }}</td>
               <td>{% if p.via_retailer %}<span class="pill pill-marigold">{{ p.retailer }}</span>{% else %}<span class="muted">Direct</span>{% endif %}</td>
               <td class="num">{{ p.amount }}{% if p.has_note %}<span class="sub">{{ p.note }}</span>{% endif %}</td>
-              <td class="num">{% if p.has_reward %}<span class="credit">{{ p.reward }}</span>{% else %}<span class="dash">—</span>{% endif %}</td>
-              <td class="num muted">{% if p.has_fee %}{{ p.fee }}{% else %}<span class="dash">—</span>{% endif %}</td>
+              <td class="num">{% if p.has_reward %}<span class="credit">{{ p.reward }}</span>{% else %}<span class="dash">—</span>{% endif %}{% if p.has_fee %}<span class="sub">fee {{ p.fee }}</span>{% endif %}</td>
             </tr>
             {% endfor %}
           </tbody>
@@ -47,9 +46,14 @@
   </div>
 
   <aside class="stack">
-    <article class="card form-card">
-      <p class="overline">Purchase desk</p>
-      <h2 class="card-title">Log a purchase</h2>
+    <article class="card" data-reveal>
+      <div class="card-head">
+        <div>
+          <p class="overline">Purchase desk</p>
+          <h2 class="card-title">Log a purchase</h2>
+        </div>
+        <span class="mono mono-soft" aria-hidden="true"><svg class="icon"><use href="/static/icons.svg?v=3#i-sell"></use></svg></span>
+      </div>
       {% if has_customers %}
         {% if has_products %}
         <form method="post" action="/brand/purchases" class="form">
@@ -68,7 +72,10 @@
             </select>
           </label>
           <p class="hint">Timestamped now. Reward computed from the current rule and issued in the same step.</p>
-          <button class="btn btn-pine btn-block" type="submit">Log purchase &amp; issue reward</button>
+          <button class="btn btn-pine btn-block" type="submit">
+            Log purchase &amp; issue reward
+            <svg class="icon" aria-hidden="true"><use href="/static/icons.svg?v=3#i-arrow-right"></use></svg>
+          </button>
         </form>
         {% else %}
         <p class="empty">You have no active products yet. <a class="text-link" href="/brand/products">Add one first →</a></p>
@@ -78,9 +85,9 @@
       {% endif %}
     </article>
 
-    <article class="card quiet-card">
+    <article class="card quiet-card" data-reveal>
       <p class="overline">Where purchases come from</p>
-      <ul class="steps">
+      <ul class="steps mt">
         <li><strong>This desk</strong><span>Log a counter sale in seconds.</span></li>
         <li><strong>Your POS</strong><span>POST to <code>/api/v1/purchases</code> with your brand API key.</span></li>
         <li><strong>Retail shops</strong><span>Linked retailers log attributed sales from their own dashboard and earn commission.</span></li>

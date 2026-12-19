@@ -2,14 +2,20 @@
 {% block title %}Retailers{% endblock %}
 {% block content %}
 <header class="page-head">
-  <div>
-    <p class="overline">Retailer channel</p>
+  <div class="page-head-copy">
+    <p class="eyebrow">Retailer channel · partner counters</p>
     <h1 class="display">Retail <em>partners</em></h1>
     <p class="lede">Invite the shops that sell your products. They log attributed sales from their own dashboard; you owe commission plus any monthly volume bonus and record payouts here.</p>
   </div>
+  <div class="head-actions">
+    <a class="btn btn-ghost" href="#invite-retailer">
+      <svg class="icon" aria-hidden="true"><use href="/static/icons.svg?v=3#i-plus"></use></svg>
+      Invite a shop
+    </a>
+  </div>
 </header>
 
-<section class="stat-strip">
+<section class="stat-strip" data-reveal>
   <div>
     <p class="overline">Active links</p>
     <strong>{{ active_count }}</strong>
@@ -34,7 +40,7 @@
 
 <section class="form-grid">
   <div class="stack">
-    <article class="card table-card">
+    <article class="card table-card" data-reveal>
       <div class="card-head">
         <div>
           <p class="overline">All links</p>
@@ -43,36 +49,44 @@
         {% if has_links %}<span class="muted small">{{ links_count }} link{% if links_count != 1 %}s{% endif %}</span>{% endif %}
       </div>
       {% if has_links %}
-      <div class="table-scroll">
-        <table class="ledger">
-          <thead>
-            <tr><th>Retailer</th><th>Status</th><th>Terms</th><th class="num">Attributed sales</th><th class="num">Owed</th><th></th></tr>
-          </thead>
-          <tbody>
-            {% for l in links %}
-            <tr>
-              <td>
-                <a class="row-link" href="/brand/retailers/{{ l.id }}"><strong>{{ l.display_name }}</strong></a>
-                <span class="sub">{{ l.contact }}</span>
-              </td>
-              <td><span class="pill {{ l.status_class }}">{{ l.status_label }}</span></td>
-              <td>{{ l.commission_line }}<span class="sub">{{ l.bonus_line }}</span></td>
-              <td class="num">{{ l.sales }}<span class="sub">{{ l.sales_count }} sale{% if l.sales_count != 1 %}s{% endif %}</span></td>
-              <td class="num">{% if l.owed_positive %}<span class="credit">{{ l.owed }}</span>{% else %}<span class="muted">{{ l.owed }}</span>{% endif %}</td>
-              <td class="num"><a class="text-link small" href="/brand/retailers/{{ l.id }}">Open →</a></td>
-            </tr>
-            {% endfor %}
-          </tbody>
-        </table>
+      <div class="retailer-list">
+        {% for l in links %}
+        <div class="retailer-row">
+          <div class="retailer-identity">
+            <span class="mono mono-soft" aria-hidden="true">{{ l.display_name|truncate(1) }}</span>
+            <div class="retailer-id-text">
+              <a class="row-link" href="/brand/retailers/{{ l.id }}">{{ l.display_name }}</a>
+              <span class="sub">{{ l.contact }}</span>
+            </div>
+          </div>
+          <span class="pill {{ l.status_class }}">{{ l.status_label }}</span>
+          <div class="retailer-terms">
+            <span>{{ l.commission_line }}</span>
+            <span class="sub">{{ l.bonus_line }}</span>
+          </div>
+          <div class="retailer-metric">
+            <span>Attributed</span>
+            <strong>{{ l.sales }}</strong>
+            <span class="sub">{{ l.sales_count }} sale{% if l.sales_count != 1 %}s{% endif %}</span>
+          </div>
+          <div class="retailer-metric num">
+            <span>Owed</span>
+            {% if l.owed_positive %}<strong class="credit">{{ l.owed }}</strong>{% else %}<strong class="muted-strong">{{ l.owed }}</strong>{% endif %}
+          </div>
+          <a class="retailer-open" href="/brand/retailers/{{ l.id }}" aria-label="Open {{ l.display_name }}">
+            <svg class="icon" aria-hidden="true"><use href="/static/icons.svg?v=3#i-arrow-right"></use></svg>
+          </a>
+        </div>
+        {% endfor %}
       </div>
       {% else %}
-      <p class="empty">No retailers yet. Invite your first stockist beside this table. If they don't have a Sanchay retailer account yet, the link waits until they register with that email.</p>
+      <p class="empty retailer-empty">No retailers yet. Invite your first stockist beside this ledger. If they don't have a Sanchay retailer account yet, the link waits until they register with that email.</p>
       {% endif %}
     </article>
 
-    <article class="card quiet-card">
+    <article class="card quiet-card" data-reveal>
       <p class="overline">How the channel works</p>
-      <ul class="steps">
+      <ul class="steps mt">
         <li><strong>Invite</strong><span>Enter the shop's email and terms. Existing retailer accounts link straight away; new emails activate on sign-up.</span></li>
         <li><strong>Sell</strong><span>The shop logs an attributed sale from its dashboard. The customer's reward follows your normal rule, budget and caps.</span></li>
         <li><strong>Earn</strong><span>Commission is owed on each attributed sale, plus one monthly volume bonus once their monthly sales hit the threshold.</span></li>
@@ -82,9 +96,14 @@
   </div>
 
   <aside class="stack">
-    <article class="card form-card">
-      <p class="overline">Add a shop</p>
-      <h2 class="card-title">Invite a retailer</h2>
+    <article class="card card-warm" id="invite-retailer" data-reveal>
+      <div class="card-head">
+        <div>
+          <p class="overline">Add a shop</p>
+          <h2 class="card-title">Invite a retailer</h2>
+        </div>
+        <span class="mono mono-gold" aria-hidden="true"><svg class="icon"><use href="/static/icons.svg?v=3#i-store"></use></svg></span>
+      </div>
       {% if has_error %}<div class="alert" role="alert">{{ error }}</div>{% endif %}
       <form method="post" action="/brand/retailers/invite" class="form">
         <label class="field">
@@ -121,14 +140,17 @@
           </label>
         </div>
         <p class="hint">Leave both bonus fields blank for no monthly bonus, or fill both to pay it once a month when attributed sales reach the threshold.</p>
-        <button class="btn btn-pine btn-block" type="submit">Send invitation</button>
+        <button class="btn btn-pine btn-block" type="submit">
+          Send invitation
+          <svg class="icon" aria-hidden="true"><use href="/static/icons.svg?v=3#i-arrow-right"></use></svg>
+        </button>
       </form>
-      <p class="caption">Terms are saved on this link and can be edited later from the retailer's page.</p>
+      <p class="caption mt">Terms are saved on this link and can be edited later from the retailer's page.</p>
     </article>
 
-    <article class="card quiet-card">
+    <article class="card quiet-card" data-reveal>
       <p class="overline">Payouts are record-keeping</p>
-      <p class="caption">Sanchay tracks what you owe retailers and what you've paid them. It does not move money between bank accounts — settle with the shop however you normally pay, then record the reference here.</p>
+      <p class="caption mt">Sanchay tracks what you owe retailers and what you've paid them. It does not move money between bank accounts — settle with the shop however you normally pay, then record the reference here.</p>
     </article>
   </aside>
 </section>

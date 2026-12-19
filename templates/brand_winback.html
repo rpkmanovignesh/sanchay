@@ -2,25 +2,77 @@
 {% block title %}Win-back{% endblock %}
 {% block content %}
 <header class="page-head">
-  <div>
-    <p class="overline">Win-back engine</p>
+  <div class="page-head-copy">
+    <p class="eyebrow">Win-back engine · quiet customers</p>
     <h1 class="display">Bring them <em>back</em></h1>
     <p class="lede">Customers whose silence outlasts their usual buying rhythm are flagged, told to you in plain words, and sent a reward — only while budget and caps allow.</p>
   </div>
   <form method="post" action="/brand/winback/run">
-    <button class="btn btn-pine" type="submit">Run check now</button>
+    <button class="btn btn-pine" type="submit">
+      <svg class="icon" aria-hidden="true"><use href="/static/icons.svg?v=3#i-winback"></use></svg>
+      Run check now
+    </button>
   </form>
 </header>
 
-<section class="stat-strip">
+<section class="stat-strip" data-reveal>
   <div><span class="overline">Win-back reward</span><strong>{{ winback_amount }}</strong><em>fixed, per lapsed customer</em></div>
   <div><span class="overline">Overdue trigger</span><strong>gap + {{ margin_pct }}%</strong><em>median days between purchases</em></div>
-  <div><span class="overline">Credits expire after</span><strong>{{ expiry_days }} days</strong><em>from the day they are issued</em></div>
-  <div><span class="overline">Runs</span><strong>Daily</strong><em>automatically, plus “Run check now”</em></div>
+  <div><span class="overline">Reward cooldown</span><strong>{{ cooldown_days }} days</strong><em>max {{ max_per_180_days }} per 180 days</em></div>
+  <div><span class="overline">Eligible now</span><strong>{{ eligible_count }}</strong><em>value &amp; cadence gated</em></div>
+</section>
+
+<section class="split-grid">
+  <article class="card" data-reveal>
+    <div class="card-head">
+      <div>
+        <p class="overline">Win-back decision model</p>
+        <h2 class="card-title">Occasional, value-checked rewards</h2>
+      </div>
+      <span class="pill {% if policy_fallback %}pill-marigold{% else %}pill-pine{% endif %}">v{{ policy_version }}</span>
+    </div>
+    <p class="caption">{{ policy_algorithm }} · trained {{ policy_trained_at }} · {{ policy_observed }} outcome{% if policy_observed != 1 %}s{% endif %} observed ({{ policy_reactivated }} reactivated, {{ policy_success }}) · uplift {{ policy_uplift }} · reward elasticity {{ policy_elasticity }}.</p>
+    <dl class="metric-grid">
+      <div><dt>Eligible now</dt><dd>{{ eligible_count }}</dd></div>
+      <div><dt>In cooldown</dt><dd>{{ suppressed_cooldown }}</dd></div>
+      <div><dt>Frequency cap</dt><dd>{{ suppressed_frequency }}</dd></div>
+      <div><dt>Below value bar</dt><dd>{{ suppressed_value }}</dd></div>
+      <div><dt>Max per 180 days</dt><dd>{{ max_per_180_days }}</dd></div>
+      <div><dt>Max per sweep</dt><dd>{{ max_per_run }}</dd></div>
+    </dl>
+    {% if policy_fallback %}
+    <p class="hint mt">Thin outcome history: the model shrinks toward a conservative prior until more win-back responses are observed.</p>
+    {% else %}
+    <p class="hint mt">Each candidate is scored on expected net value (reactivation sales lift minus reward cost). The guards keep rewards occasional: {{ cooldown_days }}-day cooldown and at most {{ max_per_180_days }} in 180 days.</p>
+    {% endif %}
+  </article>
+
+  <article class="card" data-reveal>
+    <div class="card-head">
+      <div>
+        <p class="overline">Budget fit</p>
+        <h2 class="card-title">Plan from the sales model</h2>
+      </div>
+      <span class="pill {{ plan_health_class }}">{{ plan_health_label }}</span>
+    </div>
+    <p class="plan-verdict">{{ plan_verdict }}</p>
+    {% if plan_needs_apply %}
+    <form method="post" action="/brand/intelligence/apply-plan" class="plan-action">
+      <button class="btn btn-pine" type="submit">
+        <svg class="icon" aria-hidden="true"><use href="/static/icons.svg?v=3#i-spark"></use></svg>
+        Apply recommended plan
+      </button>
+      <span class="hint">Updates budget, per-customer cap and win-back reward from the learned demand model.</span>
+    </form>
+    {% else %}
+    <p class="hint mt">Your budget, cap and win-back reward already match the model's recommendation. See Intelligence for the full forecast.</p>
+    {% endif %}
+    <a class="text-link small mt" href="/brand/intelligence">Open full forecast &amp; recommendations →</a>
+  </article>
 </section>
 
 <section class="stack">
-  <article class="card">
+  <article class="card" data-reveal>
     <div class="card-head">
       <div>
         <p class="overline">Flagged now</p>
@@ -40,8 +92,13 @@
           <span class="pill {% if f.sent %}pill-pine{% else %}pill-marigold{% endif %}">{{ f.status }}</span>
         </div>
         <p class="flag-reason">{{ f.reason }}</p>
+        <p class="flag-reason"><span class="pill {{ f.decision_class }}">{{ f.decision_label }}</span> {{ f.decision_reason }}</p>
         <dl class="flag-facts">
           <div><dt>Risk score</dt><dd>{{ f.score }}</dd></div>
+          <div><dt>Return chance</dt><dd>{{ f.reactivation }}</dd></div>
+          <div><dt>Expected value</dt><dd>{{ f.expected_value }}</dd></div>
+          <div><dt>Net after reward</dt><dd>{{ f.net_value }}</dd></div>
+          <div><dt>180-day CLV</dt><dd>{{ f.clv }}</dd></div>
           <div><dt>Days since last</dt><dd>{{ f.days_since_last }}</dd></div>
           <div><dt>Usual gap</dt><dd>{{ f.median_gap }}</dd></div>
           <div><dt>Last purchase</dt><dd>{{ f.last_purchase }}</dd></div>
@@ -55,13 +112,13 @@
     {% endif %}
   </article>
 
-  <article class="card table-card">
+  <article class="card table-card" data-reveal>
     <div class="card-head">
       <div>
         <p class="overline">Auto-issued</p>
         <h2 class="card-title">Win-back rewards sent</h2>
       </div>
-      <span class="muted small">one per overdue stretch, never duplicated</span>
+      <span class="muted small">one per overdue stretch · cooldown &amp; frequency guarded</span>
     </div>
     {% if has_sent %}
     <div class="table-scroll">

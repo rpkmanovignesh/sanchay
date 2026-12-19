@@ -1,9 +1,12 @@
 {% extends "mobile_base.html" %}
 {% block title %}{{ brand_name }}{% endblock %}
 {% block content %}
-<a class="m-back" href="/shop">← All brands</a>
+<a class="m-back" href="/shop">
+  <svg class="icon" aria-hidden="true"><use href="/static/icons.svg?v=3#i-arrow-left"></use></svg>
+  All brands
+</a>
 
-<section class="shop-head">
+<section class="shop-head" data-reveal>
   <span class="mono mono-lg">{{ monogram }}</span>
   <div>
     <p class="overline">Brand catalogue</p>
@@ -11,7 +14,7 @@
   </div>
 </section>
 
-<div class="shop-balance">
+<div class="shop-balance" data-reveal>
   <span class="overline">Your {{ brand_name }} credits</span>
   <strong>{{ balance }}</strong>
   {% if has_balance %}
@@ -24,9 +27,12 @@
 {% if has_products %}
 <section class="shop-list">
   {% for p in products %}
-  <article class="m-card shop-item">
+  <article class="m-card shop-item" data-reveal>
     <div class="shop-item-head">
-      <h2 class="card-title">{{ p.name }}</h2>
+      <div>
+        <p class="overline">Redeem credits</p>
+        <h2 class="card-title">{{ p.name }}</h2>
+      </div>
       <span class="price">{{ p.price }}</span>
     </div>
     <form method="post" action="/shop/{{ brand_id }}/redeem" class="shop-form">
@@ -35,7 +41,10 @@
         <span>Use credits</span>
         <div class="affix affix-sm"><span class="affix-tag">₹</span><input type="text" name="credits" value="{{ p.prefill }}" inputmode="decimal" required></div>
       </label>
-      <button class="btn btn-pine" type="submit">Redeem</button>
+      <button class="btn btn-pine" type="submit">
+        Redeem
+        <svg class="icon" aria-hidden="true"><use href="/static/icons.svg?v=3#i-arrow-right"></use></svg>
+      </button>
     </form>
   </article>
   {% endfor %}

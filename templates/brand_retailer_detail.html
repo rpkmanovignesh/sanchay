@@ -2,9 +2,12 @@
 {% block title %}Retailer link{% endblock %}
 {% block content %}
 <header class="page-head">
-  <div>
-    <a class="back-link" href="/brand/retailers">← All retailers</a>
-    <p class="overline">Retailer link · invited {{ invited_when }}{% if has_linked_when %} · linked {{ linked_when }}{% endif %}</p>
+  <div class="page-head-copy">
+    <a class="back-link" href="/brand/retailers">
+      <svg class="icon" aria-hidden="true"><use href="/static/icons.svg?v=3#i-arrow-left"></use></svg>
+      All retailers
+    </a>
+    <p class="eyebrow">Retailer link · invited {{ invited_when }}{% if has_linked_when %} · linked {{ linked_when }}{% endif %}</p>
     <div class="title-with-pill">
       <h1 class="display">{{ display_name }}</h1>
       <span class="pill {{ status_class }}">{{ status_label }}</span>
@@ -15,11 +18,16 @@
 
 <section class="form-grid">
   <div class="stack">
-    <article class="card form-card">
-      <p class="overline">Terms on this link</p>
-      <h2 class="card-title">Commission &amp; monthly bonus</h2>
+    <article class="card" data-reveal>
+      <div class="card-head">
+        <div>
+          <p class="overline">Terms on this link</p>
+          <h2 class="card-title">Commission &amp; monthly bonus</h2>
+        </div>
+        <span class="mono mono-soft" aria-hidden="true"><svg class="icon"><use href="/static/icons.svg?v=3#i-retailers"></use></svg></span>
+      </div>
       <p class="caption">Current terms: {{ commission_line }} · {{ bonus_line }}. Changes apply to new sales from here on; earnings already logged keep their amount.</p>
-      <form method="post" action="/brand/retailers/{{ link_id }}/terms" class="form">
+      <form method="post" action="/brand/retailers/{{ link_id }}/terms" class="form mt">
         <div>
           <span class="field-label">Commission</span>
           <div class="choice-row">
@@ -51,84 +59,25 @@
           </label>
         </div>
         <p class="hint">Leave both bonus fields blank for no monthly bonus, or fill both. Bonus money is owed to the shop separately and never comes from your customer reward budget.</p>
-        <div><button class="btn btn-pine" type="submit">Save terms</button></div>
+        <div><button class="btn btn-pine" type="submit">
+          Save terms
+          <svg class="icon" aria-hidden="true"><use href="/static/icons.svg?v=3#i-check"></use></svg>
+        </button></div>
       </form>
-    </article>
-
-    <article class="card table-card">
-      <div class="card-head">
-        <div>
-          <p class="overline">Attributed by this shop</p>
-          <h2 class="card-title">Recent sales</h2>
-        </div>
-        <span class="muted small">last 20</span>
-      </div>
-      {% if has_sales %}
-      <div class="table-scroll">
-        <table class="ledger">
-          <thead>
-            <tr><th>When</th><th>Customer</th><th>Product</th><th class="num">Amount</th><th class="num">Customer reward</th><th class="num">Fee</th><th class="num">Commission</th></tr>
-          </thead>
-          <tbody>
-            {% for s in sales %}
-            <tr>
-              <td class="muted nowrap">{{ s.when }}</td>
-              <td><strong>{{ s.customer }}</strong></td>
-              <td>{{ s.product }}</td>
-              <td class="num">{{ s.amount }}</td>
-              <td class="num">{% if s.has_reward %}<span class="credit">{{ s.reward }}</span>{% else %}<span class="dash">—</span>{% endif %}</td>
-              <td class="num muted">{% if s.has_fee %}{{ s.fee }}{% else %}<span class="dash">—</span>{% endif %}</td>
-              <td class="num">{% if s.has_commission %}{{ s.commission }}{% else %}<span class="dash">—</span>{% endif %}</td>
-            </tr>
-            {% endfor %}
-          </tbody>
-        </table>
-      </div>
-      {% else %}
-      <p class="empty">No attributed sales yet. Once this link is active, sales logged from the retailer's dashboard appear here.</p>
-      {% endif %}
-    </article>
-
-    <article class="card table-card">
-      <div class="card-head">
-        <div>
-          <p class="overline">Owed &amp; paid</p>
-          <h2 class="card-title">Earnings ledger</h2>
-        </div>
-        <span class="muted small">last 50</span>
-      </div>
-      {% if has_earnings %}
-      <div class="table-scroll">
-        <table class="ledger">
-          <thead>
-            <tr><th>When</th><th>Type</th><th>Detail</th><th>Month</th><th class="num">Amount</th><th>Status</th></tr>
-          </thead>
-          <tbody>
-            {% for e in earnings %}
-            <tr>
-              <td class="muted nowrap">{{ e.when }}</td>
-              <td class="nowrap">{{ e.kind_label }}</td>
-              <td>{{ e.note }}</td>
-              <td class="muted nowrap">{{ e.period }}</td>
-              <td class="num">{{ e.amount }}</td>
-              <td><span class="pill {{ e.status_class }}">{{ e.status_label }}</span><span class="sub">{{ e.status_detail }}</span></td>
-            </tr>
-            {% endfor %}
-          </tbody>
-        </table>
-      </div>
-      {% else %}
-      <p class="empty">No earnings yet. Commission and any monthly volume bonus appear here as soon as the shop logs an attributed sale.</p>
-      {% endif %}
     </article>
   </div>
 
   <aside class="stack">
-    <article class="card">
-      <p class="overline">Settlements</p>
-      <h2 class="card-title">Payouts</h2>
+    <article class="card" data-reveal>
+      <div class="card-head">
+        <div>
+          <p class="overline">Settlements</p>
+          <h2 class="card-title">Payouts</h2>
+        </div>
+        <span class="mono mono-soft" aria-hidden="true"><svg class="icon"><use href="/static/icons.svg?v=3#i-earnings"></use></svg></span>
+      </div>
       <div class="big-number">{{ owed }}<span class="big-unit">owed now</span></div>
-      <p class="caption">Paid to date: {{ paid_total }} · Lifetime earned: {{ lifetime_earned }}.</p>
+      <p class="caption mt">Paid to date: {{ paid_total }} · Lifetime earned: {{ lifetime_earned }}.</p>
       {% if is_invited %}
       <p class="empty">Payouts open once this shop registers with <strong>{{ email }}</strong> and the link activates.</p>
       {% else %}
@@ -144,7 +93,7 @@
           </label>
           <button class="btn btn-pine btn-block" type="submit">Record payout of {{ owed }}</button>
         </form>
-        <p class="caption">Marks every currently owed earning on this link paid. Settle the money outside Sanchay, then keep the reference here.</p>
+        <p class="caption mt">Marks every currently owed earning on this link paid. Settle the money outside Sanchay, then keep the reference here.</p>
         {% else %}
         <p class="empty">Nothing owed right now. New commission and monthly bonuses appear here as owed until you record a payout.</p>
         {% endif %}
@@ -167,7 +116,7 @@
       {% endif %}
     </article>
 
-    <article class="card">
+    <article class="card" data-reveal>
       <p class="overline">Link facts</p>
       <h2 class="card-title">Attributed sales</h2>
       <dl class="facts">
@@ -179,24 +128,24 @@
     </article>
 
     {% if is_invited %}
-    <article class="card">
+    <article class="card card-warm" data-reveal>
       <p class="overline">Awaiting sign-up</p>
       <h2 class="card-title">Invitation pending</h2>
-      <p class="caption">The link activates automatically when someone registers a retailer account with <strong>{{ email }}</strong>. These terms apply from that moment, and you'll get a brand notice when they join.</p>
+      <p class="caption mt">The link activates automatically when someone registers a retailer account with <strong>{{ email }}</strong>. These terms apply from that moment, and you'll get a brand notice when they join.</p>
     </article>
     {% else %}
-    <article class="card">
+    <article class="card{% if is_active %} card-pine{% endif %}" data-reveal>
       <p class="overline">Link status</p>
       {% if is_active %}
       <h2 class="card-title">Active — logging sales</h2>
-      <p class="caption">This shop can log attributed sales and earn commission on this brand. Pausing stops new sales but keeps all history, owed earnings and payouts intact.</p>
+      <p class="caption mt">This shop can log attributed sales and earn commission on this brand. Pausing stops new sales but keeps all history, owed earnings and payouts intact.</p>
       <form method="post" action="/brand/retailers/{{ link_id }}/status" class="inline-form">
         <input type="hidden" name="action" value="pause">
-        <button class="btn btn-ghost btn-sm" type="submit">Pause this retailer</button>
+        <button class="btn btn-light btn-sm" type="submit">Pause this retailer</button>
       </form>
       {% else %}
       <h2 class="card-title">Paused — sales off</h2>
-      <p class="caption">This shop can't log new attributed sales for this brand right now. History, earnings and payouts stay on the ledger. Resume whenever you're ready.</p>
+      <p class="caption mt">This shop can't log new attributed sales for this brand right now. History, earnings and payouts stay on the ledger. Resume whenever you're ready.</p>
       <form method="post" action="/brand/retailers/{{ link_id }}/status" class="inline-form">
         <input type="hidden" name="action" value="resume">
         <button class="btn btn-pine btn-sm" type="submit">Resume this retailer</button>
@@ -205,5 +154,74 @@
     </article>
     {% endif %}
   </aside>
+</section>
+
+<section class="stack section-gap">
+  <article class="card table-card" data-reveal>
+    <div class="card-head">
+      <div>
+        <p class="overline">Attributed by this shop</p>
+        <h2 class="card-title">Recent sales</h2>
+      </div>
+      <span class="muted small">last 20</span>
+    </div>
+    {% if has_sales %}
+    <div class="table-scroll">
+      <table class="ledger">
+        <thead>
+          <tr><th>When</th><th>Customer</th><th>Product</th><th class="num">Amount</th><th class="num">Customer reward</th><th class="num">Fee</th><th class="num">Commission</th></tr>
+        </thead>
+        <tbody>
+          {% for s in sales %}
+          <tr>
+            <td class="muted nowrap">{{ s.when }}</td>
+            <td><strong>{{ s.customer }}</strong></td>
+            <td>{{ s.product }}</td>
+            <td class="num">{{ s.amount }}</td>
+            <td class="num">{% if s.has_reward %}<span class="credit">{{ s.reward }}</span>{% else %}<span class="dash">—</span>{% endif %}</td>
+            <td class="num muted">{% if s.has_fee %}{{ s.fee }}{% else %}<span class="dash">—</span>{% endif %}</td>
+            <td class="num">{% if s.has_commission %}{{ s.commission }}{% else %}<span class="dash">—</span>{% endif %}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% else %}
+    <p class="empty">No attributed sales yet. Once this link is active, sales logged from the retailer's dashboard appear here.</p>
+    {% endif %}
+  </article>
+
+  <article class="card table-card" data-reveal>
+    <div class="card-head">
+      <div>
+        <p class="overline">Owed &amp; paid</p>
+        <h2 class="card-title">Earnings ledger</h2>
+      </div>
+      <span class="muted small">last 50</span>
+    </div>
+    {% if has_earnings %}
+    <div class="table-scroll">
+      <table class="ledger">
+        <thead>
+          <tr><th>When</th><th>Type</th><th>Detail</th><th>Month</th><th class="num">Amount</th><th>Status</th></tr>
+        </thead>
+        <tbody>
+          {% for e in earnings %}
+          <tr>
+            <td class="muted nowrap">{{ e.when }}</td>
+            <td class="nowrap">{{ e.kind_label }}</td>
+            <td>{{ e.note }}</td>
+            <td class="muted nowrap">{{ e.period }}</td>
+            <td class="num">{{ e.amount }}</td>
+            <td><span class="pill {{ e.status_class }}">{{ e.status_label }}</span><span class="sub">{{ e.status_detail }}</span></td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% else %}
+    <p class="empty">No earnings yet. Commission and any monthly volume bonus appear here as soon as the shop logs an attributed sale.</p>
+    {% endif %}
+  </article>
 </section>
 {% endblock %}

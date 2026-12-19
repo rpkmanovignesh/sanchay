@@ -2,16 +2,21 @@
 {% block title %}Overview{% endblock %}
 {% block content %}
 <header class="page-head">
-  <div>
-    <p class="overline">{{ month_label }} · Retailer desk</p>
+  <div class="page-head-copy">
+    <p class="eyebrow">{{ month_label }} · Retailer desk</p>
     <h1 class="display">Sales &amp; <em>earnings</em></h1>
     <p class="lede">Attributed sales you log, commission owed by each brand, and how close you are to this month's volume bonuses.</p>
   </div>
-  <a class="btn btn-pine" href="/retailer/sell">Log a sale</a>
+  <div class="head-actions">
+    <a class="btn btn-pine" href="/retailer/sell">
+      <svg class="icon" aria-hidden="true"><use href="/static/icons.svg?v=3#i-sell"></use></svg>
+      Log a sale
+    </a>
+  </div>
 </header>
 
 <section class="kpi-grid">
-  <article class="card budget-card">
+  <article class="card card-pine" data-reveal>
     <div class="card-top">
       <div>
         <p class="overline">Owed to you</p>
@@ -26,7 +31,7 @@
     <p class="caption">{{ paid_pct }}% of your {{ lifetime }} lifetime earnings has been paid. {{ month_sales_count }} attributed sale{% if month_sales_count != 1 %}s{% endif %} logged this month.</p>
   </article>
 
-  <article class="card fee-card">
+  <article class="card fee-card" data-reveal>
     <p class="overline">Paid out so far</p>
     <div class="big-number">{{ paid }}</div>
     <p class="caption">Payouts recorded by brands against your earnings ledger. Brands settle the money outside Sanchay and keep the reference here.</p>
@@ -34,9 +39,31 @@
   </article>
 </section>
 
+<section class="pulse-panel" data-reveal aria-label="Counter pulse">
+  <canvas class="pulse-canvas" data-webgl="constellation" data-tone="pine" data-density="44" aria-hidden="true"></canvas>
+  <div class="pulse-content">
+    <div class="pulse-head">
+      <div>
+        <p class="overline overline-light">Counter pulse · {{ month_label }}</p>
+        <h2 class="pulse-title">Your shelves are <em>moving.</em></h2>
+      </div>
+      <span class="chip-dark">
+        <svg class="icon" aria-hidden="true"><use href="/static/icons.svg?v=3#i-spark"></use></svg>
+        WebGL field
+      </span>
+    </div>
+    <div class="pulse-stats">
+      <div><span>Sales this month</span><strong>{{ month_sales }}</strong></div>
+      <div><span>Attributed sales logged</span><strong>{{ month_sales_count }}</strong></div>
+      <div><span>Earnings this month</span><strong>{{ month_earnings }}</strong></div>
+      <div><span>Active links</span><strong>{{ active_count }}</strong></div>
+    </div>
+  </div>
+</section>
+
 <section class="split">
   <div class="stack">
-    <article class="card">
+    <article class="card" data-reveal>
       <div class="card-head">
         <div>
           <p class="overline">Linked brands</p>
@@ -84,7 +111,7 @@
       {% endif %}
     </article>
 
-    <article class="card table-card">
+    <article class="card table-card" data-reveal>
       <div class="card-head">
         <div>
           <p class="overline">Newest first</p>
@@ -119,14 +146,19 @@
   </div>
 
   <aside class="stack">
-    <article class="card">
-      <p class="overline">Quick step</p>
-      <h2 class="card-title">Log a counter sale</h2>
+    <article class="card card-warm" data-reveal>
+      <div class="card-head">
+        <div>
+          <p class="overline">Quick step</p>
+          <h2 class="card-title">Log a counter sale</h2>
+        </div>
+        <span class="mono mono-gold" aria-hidden="true"><svg class="icon"><use href="/static/icons.svg?v=3#i-sell"></use></svg></span>
+      </div>
       <p class="caption">Choose a product from an active brand link and enter the customer's Sanchay email. Your commission is added to earnings in the same step.</p>
       <div class="card-actions"><a class="btn btn-pine btn-sm" href="/retailer/sell">Open the sale desk</a></div>
     </article>
 
-    <article class="card">
+    <article class="card" data-reveal>
       <div class="card-head">
         <div>
           <p class="overline">Earnings</p>
@@ -155,7 +187,7 @@
       {% endif %}
     </article>
 
-    <article class="card">
+    <article class="card" data-reveal>
       <div class="card-head">
         <div>
           <p class="overline">Settlements</p>

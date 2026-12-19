@@ -545,7 +545,7 @@ async fn root(State(state): State<AppState>, headers: HeaderMap) -> Response {
 async fn not_found() -> Response {
     let html = r#"<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Not found · Sanchay</title><link rel="stylesheet" href="/static/app.css?v=2"></head>
+<title>Not found · Sanchay</title><link rel="stylesheet" href="/static/app.css?v=3"></head>
 <body class="plain-page"><main class="plain-card">
 <p class="overline">404</p><h1 class="display">This page isn't on the ledger.</h1>
 <p class="muted">The link may have moved, or it never existed.</p>

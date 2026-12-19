@@ -15,6 +15,7 @@ use crate::audit;
 use crate::auth;
 use crate::churn::GapRuleModel;
 use crate::cookies;
+use crate::intelligence;
 use crate::models::{Brand, Product, RewardRule};
 use crate::money::{
     format_paise, format_percent, format_signed, input_value, parse_percent_bps, parse_rupees,
@@ -1335,12 +1336,31 @@ struct WinbackPage {
     flash: String,
     has_flash: bool,
     winback_amount: String,
-    expiry_days: i64,
     margin_pct: String,
     flags: Vec<FlagRow>,
     has_flags: bool,
     sent: Vec<SentRow>,
     has_sent: bool,
+    policy_algorithm: String,
+    policy_version: i64,
+    policy_trained_at: String,
+    policy_observed: usize,
+    policy_reactivated: usize,
+    policy_success: String,
+    policy_uplift: String,
+    policy_elasticity: String,
+    policy_fallback: bool,
+    cooldown_days: i64,
+    max_per_180_days: i64,
+    max_per_run: i64,
+    eligible_count: usize,
+    suppressed_cooldown: usize,
+    suppressed_frequency: usize,
+    suppressed_value: usize,
+    plan_health_label: String,
+    plan_health_class: &'static str,
+    plan_verdict: String,
+    plan_needs_apply: bool,
 }
 
 struct FlagRow {
@@ -1354,6 +1374,13 @@ struct FlagRow {
     flagged_at: String,
     status: String,
     sent: bool,
+    decision_label: String,
+    decision_class: &'static str,
+    reactivation: String,
+    expected_value: String,
+    net_value: String,
+    clv: String,
+    decision_reason: String,
 }
 
 struct SentRow {
@@ -1370,6 +1397,8 @@ async fn winback_page(
 ) -> Result<Response, AppError> {
     let now = now_ts();
     let month = month_key(now);
+    let report = intelligence::build_report(&state.pool, &brand, &state.cfg, now).await?;
+    let plan = &report.budget_plan;
     let mut conn = state.pool.acquire().await?;
 
     let budget = rewards::effective_budget(&mut conn, brand.id, &month).await?;
@@ -1431,6 +1460,48 @@ async fn winback_page(
             }
         }
 
+        let decision = report
+            .winback_plan
+            .decisions
+            .iter()
+            .find(|d| d.customer_id == customer_id);
+        let (
+            decision_label,
+            decision_class,
+            reactivation,
+            expected_value,
+            net_value,
+            clv,
+            decision_reason,
+        ) = match decision {
+            Some(d) => {
+                let (label, class) = match d.status.as_str() {
+                    "eligible" => ("Model: eligible", "pill-pine"),
+                    "cooldown" => ("Model: cooldown", "pill-marigold"),
+                    "frequency" => ("Model: frequency cap", "pill-marigold"),
+                    "low_value" => ("Model: below value bar", "pill-muted"),
+                    _ => ("Model: scored", "pill-muted"),
+                };
+                (
+                    label.to_string(),
+                    class,
+                    format!("{:.0}%", d.reactivation_probability * 100.0),
+                    format_paise(d.expected_value_paise),
+                    format_paise(d.net_value_paise),
+                    format_paise(d.clv_180_paise),
+                    d.reason.clone(),
+                )
+            }
+            None => (
+                "Model: not scored".to_string(),
+                "pill-muted",
+                "—".to_string(),
+                "—".to_string(),
+                "—".to_string(),
+                "—".to_string(),
+                "Run the model from Intelligence to score this relationship.".to_string(),
+            ),
+        };
         flags.push(FlagRow {
             name,
             email,
@@ -1442,6 +1513,13 @@ async fn winback_page(
             flagged_at: fmt_datetime(flagged_at),
             status,
             sent,
+            decision_label,
+            decision_class,
+            reactivation,
+            expected_value,
+            net_value,
+            clv,
+            decision_reason,
         });
     }
 
@@ -1469,18 +1547,47 @@ async fn winback_page(
     drop(conn);
 
     let flash = cookies::read_flash(&headers).unwrap_or_default();
+    let policy = &report.winback_plan.policy;
+    let (plan_health_label, plan_health_class) = match plan.health.as_str() {
+        "low" => ("Budget low", "pill-marigold"),
+        "high" => ("Budget high", "pill-risk"),
+        "balanced" => ("Budget balanced", "pill-pine"),
+        _ => ("No budget", "pill-muted"),
+    };
+    let plan_needs_apply = plan.current_budget_paise != Some(plan.recommended_budget_paise)
+        || plan.current_cap_paise != Some(plan.recommended_cap_paise)
+        || plan.current_winback_paise != plan.recommended_winback_paise;
     let page = WinbackPage {
         brand_name: brand.name.clone(),
         active: "winback",
         has_flash: !flash.is_empty(),
         flash,
         winback_amount: format_paise(brand.winback_paise),
-        expiry_days: brand.credit_expiry_days,
         margin_pct: format!("{:.0}", state.cfg.churn_margin_pct),
         has_flags: !flags.is_empty(),
         flags,
         has_sent: !sent_list.is_empty(),
         sent: sent_list,
+        policy_algorithm: policy.algorithm.replace('_', " "),
+        policy_version: policy.version,
+        policy_trained_at: fmt_datetime(policy.trained_at),
+        policy_observed: policy.outcomes_observed,
+        policy_reactivated: policy.outcomes_reactivated,
+        policy_success: format!("{:.1}%", policy.empirical_success_pct),
+        policy_uplift: format!("{:.2}×", policy.uplift_odds),
+        policy_elasticity: format!("{:.2}", policy.reward_elasticity),
+        policy_fallback: policy.fallback,
+        cooldown_days: policy.cooldown_days,
+        max_per_180_days: policy.max_per_180_days,
+        max_per_run: policy.max_per_run,
+        eligible_count: report.winback_plan.eligible_count,
+        suppressed_cooldown: report.winback_plan.suppressed_cooldown,
+        suppressed_frequency: report.winback_plan.suppressed_frequency,
+        suppressed_value: report.winback_plan.suppressed_value,
+        plan_health_label: plan_health_label.to_string(),
+        plan_health_class,
+        plan_verdict: plan.verdict.clone(),
+        plan_needs_apply,
     };
     Ok(cookies::render(&headers, page))
 }

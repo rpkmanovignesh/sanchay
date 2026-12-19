@@ -10,6 +10,12 @@ pub struct Config {
     pub session_days: i64,
     pub cookie_secure: bool,
     pub seed_on_empty: bool,
+    /// Minimum days between two win-back rewards for the same customer + brand.
+    pub winback_cooldown_days: i64,
+    /// Maximum win-back rewards per customer + brand in a rolling 180 days.
+    pub winback_max_per_180_days: i64,
+    /// Maximum rewards a single win-back sweep can send (highest value first).
+    pub winback_max_per_run: i64,
 }
 
 impl Config {
@@ -36,6 +42,21 @@ impl Config {
             seed_on_empty: env::var("SEED_ON_EMPTY")
                 .map(|v| !(v.eq_ignore_ascii_case("false") || v == "0"))
                 .unwrap_or(true),
+            winback_cooldown_days: env::var("WINBACK_COOLDOWN_DAYS")
+                .ok()
+                .and_then(|v| v.parse().ok())
+                .filter(|v: &i64| *v >= 0)
+                .unwrap_or(45),
+            winback_max_per_180_days: env::var("WINBACK_MAX_PER_180_DAYS")
+                .ok()
+                .and_then(|v| v.parse().ok())
+                .filter(|v: &i64| *v >= 1)
+                .unwrap_or(2),
+            winback_max_per_run: env::var("WINBACK_MAX_PER_RUN")
+                .ok()
+                .and_then(|v| v.parse().ok())
+                .filter(|v: &i64| *v >= 1)
+                .unwrap_or(50),
         }
     }
 }

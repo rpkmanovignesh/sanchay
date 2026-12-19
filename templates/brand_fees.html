@@ -2,24 +2,27 @@
 {% block title %}Platform fees{% endblock %}
 {% block content %}
 <header class="page-head">
-  <div>
-    <p class="overline">Billing statement</p>
+  <div class="page-head-copy">
+    <p class="eyebrow">Billing statement · kept separate</p>
     <h1 class="display">Platform <em>fees</em></h1>
     <p class="lede">A platform fee of {{ fee_rate }} is recorded on every reward you issue. Fees are tracked here for settlement and are never deducted from your customer reward budget.</p>
   </div>
   <div class="head-actions">
-    <a class="btn btn-quiet" href="/brand/export/fees.csv">Export fees CSV</a>
+    <a class="btn btn-quiet" href="/brand/export/fees.csv">
+      <svg class="icon" aria-hidden="true"><use href="/static/icons.svg?v=3#i-download"></use></svg>
+      Export fees CSV
+    </a>
   </div>
 </header>
 
-<section class="stat-strip">
+<section class="stat-strip" data-reveal>
   <div><span class="overline">Fee rate</span><strong>{{ fee_rate }}</strong><em>of each issued reward</em></div>
   <div><span class="overline">Rewards issued (all time)</span><strong>{{ total_rewards }}</strong><em>{{ total_count }} reward events</em></div>
   <div><span class="overline">Platform fees recorded</span><strong>{{ total_fees }}</strong><em>billed separately from budget</em></div>
 </section>
 
 <section class="stack">
-  <article class="card table-card">
+  <article class="card table-card" data-reveal>
     <div class="card-head">
       <div>
         <p class="overline">By month</p>
@@ -49,7 +52,7 @@
     {% endif %}
   </article>
 
-  <article class="card table-card">
+  <article class="card table-card" data-reveal>
     <div class="card-head">
       <div>
         <p class="overline">Line items</p>

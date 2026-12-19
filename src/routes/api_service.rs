@@ -22,6 +22,7 @@ use crate::audit;
 use crate::auth;
 use crate::intelligence;
 use crate::models::{Brand, Retailer};
+use crate::money::format_paise;
 use crate::pqc;
 use crate::retailers::{self, RetailerError, RetailerTerms};
 use crate::rewards::{self, AdjustError, IssueOutcome};
@@ -87,6 +88,11 @@ pub fn router(state: &AppState) -> Router<AppState> {
             "/api/v1/manufacturer/intelligence/retrain",
             post(mfr_intelligence_retrain),
         )
+        .route(
+            "/api/v1/manufacturer/intelligence/apply-budget",
+            post(mfr_intelligence_apply_budget),
+        )
+        .route("/api/v1/manufacturer/winback/run", post(mfr_winback_run))
         .route("/api/v1/manufacturer/customers", get(mfr_customers_list))
         .route(
             "/api/v1/manufacturer/customers/adjust",
@@ -2226,7 +2232,8 @@ async fn mfr_intelligence_retrain(
     ApiManufacturer(brand): ApiManufacturer,
 ) -> Result<Response, AppError> {
     let now = now_ts();
-    let artifact = intelligence::train_and_save_model(&state.pool, brand.id, now).await?;
+    let (artifact, response, winback) =
+        intelligence::retrain_all_for_brand(&state.pool, brand.id, now).await?;
     let _ = audit::record(
         &state.pool,
         brand.id,
@@ -2234,10 +2241,14 @@ async fn mfr_intelligence_retrain(
         brand.id,
         "model_retrained",
         &format!(
-            "Churn model retrained via API (v{}, {} training snapshots)",
-            artifact.version, artifact.samples
+            "All models retrained via API (churn v{} on {} snapshots, response v{}, win-back v{})",
+            artifact.version, artifact.samples, response.version, winback.version
         ),
-        Some(json!({"version": artifact.version, "samples": artifact.samples})),
+        Some(json!({
+            "churn_version": artifact.version,
+            "response_version": response.version,
+            "winback_version": winback.version,
+        })),
     )
     .await;
     Ok(Json(json!({
@@ -2249,6 +2260,108 @@ async fn mfr_intelligence_retrain(
             "samples": artifact.samples,
             "threshold": artifact.threshold,
             "metrics": artifact.metrics,
+        },
+        "response_model": {
+            "algorithm": response.algorithm,
+            "version": response.version,
+            "weeks": response.weeks,
+            "mape_pct": response.mape_pct,
+            "r2": response.r2,
+            "forecast_confidence_pct": response.forecast_confidence_pct,
+            "next_30d_sales_paise": response.next_30d_sales_paise,
+            "next_90d_sales_paise": response.next_90d_sales_paise,
+        },
+        "winback_model": {
+            "algorithm": winback.algorithm,
+            "version": winback.version,
+            "outcomes_observed": winback.outcomes_observed,
+            "outcomes_reactivated": winback.outcomes_reactivated,
+            "empirical_success_pct": winback.empirical_success_pct,
+            "uplift_odds": winback.uplift_odds,
+            "fallback": winback.fallback,
+        }
+    }))
+    .into_response())
+}
+
+async fn mfr_intelligence_apply_budget(
+    State(state): State<AppState>,
+    ApiManufacturer(brand): ApiManufacturer,
+) -> Result<Response, AppError> {
+    let now = now_ts();
+    let report = intelligence::build_report(&state.pool, &brand, &state.cfg, now).await?;
+    intelligence::apply_budget_plan(&state.pool, brand.id, &report.budget_plan, now).await?;
+    let _ = audit::record(
+        &state.pool,
+        brand.id,
+        "brand",
+        brand.id,
+        "budget_plan_applied",
+        &format!(
+            "Applied ML budget plan via API: budget {}, cap {}, win-back {}",
+            format_paise(report.budget_plan.recommended_budget_paise),
+            format_paise(report.budget_plan.recommended_cap_paise),
+            format_paise(report.budget_plan.recommended_winback_paise)
+        ),
+        Some(json!({
+            "budget_paise": report.budget_plan.recommended_budget_paise,
+            "cap_paise": report.budget_plan.recommended_cap_paise,
+            "winback_paise": report.budget_plan.recommended_winback_paise,
+        })),
+    )
+    .await;
+    Ok(Json(json!({
+        "applied": true,
+        "plan": report.budget_plan,
+    }))
+    .into_response())
+}
+
+async fn mfr_winback_run(
+    State(state): State<AppState>,
+    ApiManufacturer(brand): ApiManufacturer,
+) -> Result<Response, AppError> {
+    let now = now_ts();
+    let model = crate::churn::GapRuleModel::new(state.cfg.churn_margin_pct);
+    let summary =
+        crate::winback::run_winback_check_hybrid(&state.pool, &state.cfg, &model, now).await?;
+    let _ = audit::record(
+        &state.pool,
+        brand.id,
+        "brand",
+        brand.id,
+        "winback_run",
+        &format!(
+            "Win-back sweep triggered via API: {} overdue, {} sent ({})",
+            summary.overdue,
+            summary.issued,
+            format_paise(summary.issued_paise)
+        ),
+        Some(json!({
+            "overdue": summary.overdue,
+            "issued": summary.issued,
+            "issued_paise": summary.issued_paise,
+            "suppressed_cooldown": summary.suppressed_cooldown,
+            "suppressed_frequency": summary.suppressed_frequency,
+            "suppressed_value": summary.suppressed_value,
+        })),
+    )
+    .await;
+    Ok(Json(json!({
+        "ran": true,
+        "summary": {
+            "pairs_checked": summary.pairs_checked,
+            "overdue": summary.overdue,
+            "issued": summary.issued,
+            "already_rewarded": summary.already_rewarded,
+            "skipped_budget": summary.skipped_budget,
+            "skipped_cap": summary.skipped_cap,
+            "suppressed_cooldown": summary.suppressed_cooldown,
+            "suppressed_frequency": summary.suppressed_frequency,
+            "suppressed_value": summary.suppressed_value,
+            "issued_paise": summary.issued_paise,
+            "cleared": summary.cleared,
+            "description": summary.describe(),
         }
     }))
     .into_response())

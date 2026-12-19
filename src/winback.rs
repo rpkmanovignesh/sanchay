@@ -12,7 +12,9 @@ use sqlx::SqlitePool;
 
 use crate::churn::{Assessment, ChurnModel, Features};
 use crate::config::Config;
-use crate::intelligence::{self, ChurnArtifact};
+use crate::intelligence::{
+    self, evaluate_winback, ChurnArtifact, WinbackArtifact, WinbackGate, WinbackSuppression,
+};
 use crate::money::format_paise;
 use crate::rewards::{self, IssueOutcome, SkipReason};
 
@@ -25,6 +27,10 @@ pub struct WinbackSummary {
     pub skipped_budget: usize,
     pub skipped_cap: usize,
     pub skipped_other: usize,
+    pub suppressed_cooldown: usize,
+    pub suppressed_frequency: usize,
+    pub suppressed_value: usize,
+    pub suppressed_limit: usize,
     pub issued_paise: i64,
     pub cleared: usize,
 }
@@ -53,6 +59,24 @@ impl WinbackSummary {
         if self.skipped_cap > 0 {
             parts.push(format!("{} at monthly cap", self.skipped_cap));
         }
+        if self.suppressed_cooldown > 0 {
+            parts.push(format!("{} in reward cooldown", self.suppressed_cooldown));
+        }
+        if self.suppressed_frequency > 0 {
+            parts.push(format!(
+                "{} at reward frequency limit",
+                self.suppressed_frequency
+            ));
+        }
+        if self.suppressed_value > 0 {
+            parts.push(format!("{} below value bar", self.suppressed_value));
+        }
+        if self.suppressed_limit > 0 {
+            parts.push(format!(
+                "{} held for next run (sweep cap)",
+                self.suppressed_limit
+            ));
+        }
         parts.join(" · ")
     }
 }
@@ -65,7 +89,10 @@ pub async fn run_winback_check(
     model: &dyn ChurnModel,
     now: i64,
 ) -> anyhow::Result<WinbackSummary> {
-    run_check_with(pool, cfg, now, |_, features| model.assess(features)).await
+    run_check_with(pool, cfg, now, None, None, |_, features| {
+        (model.assess(features), None)
+    })
+    .await
 }
 
 /// Run the overdue check with the built-in learned churn model blended with the
@@ -81,13 +108,26 @@ pub async fn run_winback_check_hybrid(
         .fetch_all(pool)
         .await?;
     let mut models: HashMap<i64, ChurnArtifact> = HashMap::new();
+    let mut winback_models: HashMap<i64, WinbackArtifact> = HashMap::new();
     for brand_id in brand_ids {
         let artifact = intelligence::ensure_model(pool, brand_id, now).await?;
         models.insert(brand_id, artifact);
+        let winback = intelligence::ensure_winback_model(pool, brand_id, now).await?;
+        winback_models.insert(brand_id, winback);
     }
-    run_check_with(pool, cfg, now, |brand_id, features| {
-        intelligence::combine_assessment(base, models.get(&brand_id), features)
-    })
+    run_check_with(
+        pool,
+        cfg,
+        now,
+        Some(&models),
+        Some(&winback_models),
+        |brand_id, features| {
+            let assessment =
+                intelligence::combine_assessment(base, models.get(&brand_id), features);
+            let probability = models.get(&brand_id).map(|m| m.predict(features));
+            (assessment, probability)
+        },
+    )
     .await
 }
 
@@ -95,10 +135,12 @@ async fn run_check_with<F>(
     pool: &SqlitePool,
     cfg: &Config,
     now: i64,
+    churn_models: Option<&HashMap<i64, ChurnArtifact>>,
+    winback_models: Option<&HashMap<i64, WinbackArtifact>>,
     assess: F,
 ) -> anyhow::Result<WinbackSummary>
 where
-    F: Fn(i64, &Features) -> Assessment,
+    F: Fn(i64, &Features) -> (Assessment, Option<f64>),
 {
     let rows: Vec<(i64, i64, i64, i64)> = sqlx::query_as(
         "SELECT customer_id, brand_id, purchased_at, amount_paise
@@ -126,7 +168,7 @@ where
             continue;
         };
         summary.pairs_checked += 1;
-        let assessment = assess(brand_id, &features);
+        let (assessment, churn_probability) = assess(brand_id, &features);
 
         if !assessment.overdue {
             let res =
@@ -184,10 +226,89 @@ where
             continue;
         }
 
+        let recent_winbacks: Vec<i64> = sqlx::query_scalar(
+            "SELECT created_at FROM winbacks WHERE customer_id = ? AND brand_id = ? ORDER BY created_at",
+        )
+        .bind(customer_id)
+        .bind(brand_id)
+        .fetch_all(&mut *tx)
+        .await?;
+        let gate = WinbackGate {
+            cooldown_days: cfg.winback_cooldown_days,
+            max_per_180_days: cfg.winback_max_per_180_days,
+            min_clv_multiple: 1.5,
+        };
+        let win_natural =
+            evaluate_winback(0.5, 1, 1, 1_000_000_000, 1.0, &recent_winbacks, gate, now);
+        match win_natural.suppression {
+            Some(WinbackSuppression::Cooldown) => {
+                summary.suppressed_cooldown += 1;
+                tx.rollback().await.ok();
+                continue;
+            }
+            Some(WinbackSuppression::Frequency) => {
+                summary.suppressed_frequency += 1;
+                tx.rollback().await.ok();
+                continue;
+            }
+            _ => {}
+        }
+
         let Some(brand) = rewards::load_brand(&mut tx, brand_id).await? else {
             tx.rollback().await.ok();
             continue;
         };
+
+        // The learned win-back decision engine is active on the hybrid sweep:
+        // expected net value must clear the reward cost before we send credits.
+        if let (Some(win_models), Some(probability), Some(churn_map)) =
+            (winback_models, churn_probability, churn_models)
+        {
+            let _ = churn_map;
+            if let Some(win_model) = win_models.get(&brand_id) {
+                let p_churn = probability;
+                let avg_order = features.avg_spend_paise.round() as i64;
+                let clv = intelligence::estimate_clv_180(
+                    features.avg_spend_paise,
+                    features.median_gap_days,
+                    p_churn,
+                );
+                let eval = evaluate_winback(
+                    p_churn,
+                    brand.winback_paise,
+                    avg_order,
+                    clv,
+                    win_model.uplift_odds,
+                    &recent_winbacks,
+                    gate,
+                    now,
+                );
+                match eval.suppression {
+                    Some(WinbackSuppression::Cooldown) => {
+                        summary.suppressed_cooldown += 1;
+                        tx.rollback().await.ok();
+                        continue;
+                    }
+                    Some(WinbackSuppression::Frequency) => {
+                        summary.suppressed_frequency += 1;
+                        tx.rollback().await.ok();
+                        continue;
+                    }
+                    Some(WinbackSuppression::LowValue) => {
+                        summary.suppressed_value += 1;
+                        tx.rollback().await.ok();
+                        continue;
+                    }
+                    None => {}
+                }
+            }
+        }
+
+        if summary.issued as i64 >= cfg.winback_max_per_run.max(1) {
+            summary.suppressed_limit += 1;
+            tx.rollback().await.ok();
+            continue;
+        }
         let customer_name: Option<String> =
             sqlx::query_scalar("SELECT name FROM customers WHERE id = ?")
                 .bind(customer_id)
