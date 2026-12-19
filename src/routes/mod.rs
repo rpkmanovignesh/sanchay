@@ -420,6 +420,7 @@ pub async fn security_headers(State(state): State<AppState>, req: Request, next:
     let path = req.uri().path().to_string();
     let https = is_https(req.headers());
     let mut res = next.run(req).await;
+    let status = res.status();
     let headers = res.headers_mut();
     headers.insert(
         header::X_CONTENT_TYPE_OPTIONS,
@@ -463,7 +464,11 @@ pub async fn security_headers(State(state): State<AppState>, req: Request, next:
             HeaderValue::from_static("max-age=31536000; includeSubDomains; preload"),
         );
     }
-    if path.starts_with("/static/") {
+    // Only cache successful static assets. Caching a 404 here used to make a
+    // stale missing-stylesheet response stick in browsers after a fix.
+    let static_ok =
+        path.starts_with("/static/") && (status.is_success() || status == StatusCode::NOT_MODIFIED);
+    if static_ok {
         headers.insert(
             header::CACHE_CONTROL,
             HeaderValue::from_static("public, max-age=3600"),
@@ -508,7 +513,7 @@ async fn root(State(state): State<AppState>, headers: HeaderMap) -> Response {
 async fn not_found() -> Response {
     let html = r#"<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Not found · Sanchay</title><link rel="stylesheet" href="/static/app.css"></head>
+<title>Not found · Sanchay</title><link rel="stylesheet" href="/static/app.css?v=2"></head>
 <body class="plain-page"><main class="plain-card">
 <p class="overline">404</p><h1 class="display">This page isn't on the ledger.</h1>
 <p class="muted">The link may have moved, or it never existed.</p>

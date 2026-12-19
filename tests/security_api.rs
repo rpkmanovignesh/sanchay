@@ -653,10 +653,11 @@ async fn public_landing_page_and_embedded_static_assets() {
     assert_eq!(headers["content-type"], "font/woff2");
     assert!(font.len() > 10_000);
 
-    let (status, _, _) = app
+    let (status, headers, _) = app
         .send_raw(Method::GET, "/static/missing.css", &[], None)
         .await;
     assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(headers["cache-control"], "no-store");
 
     let (status, headers, _) = app.send_raw(Method::GET, "/manufacturers", &[], None).await;
     assert_eq!(status, StatusCode::SEE_OTHER);
