@@ -24,8 +24,15 @@ jobs:
           distribution: temurin
           java-version: "17"
 
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
+      - name: Accept Android SDK licenses
+        run: |
+          SDKMANAGER="$(command -v sdkmanager || true)"
+          if [ -z "$SDKMANAGER" ]; then
+            SDKMANAGER="$(find "${ANDROID_HOME:-/usr/local/lib/android/sdk}" -path '*/cmdline-tools/*/bin/sdkmanager' | sort -V | tail -n 1)"
+          fi
+          echo "Using sdkmanager at $SDKMANAGER (ANDROID_HOME=${ANDROID_HOME:-unset})"
+          yes | "$SDKMANAGER" --licenses > /dev/null || true
+          "$SDKMANAGER" --list_installed | grep -E 'platforms;|build-tools;' || true
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
