@@ -183,7 +183,7 @@ curl -s localhost:8080/api/v1/wallet -H "Authorization: Bearer $TOKEN" | jq
 # Redeem ₹20 of Auric Botanicals credits on one of its products
 curl -s -X POST localhost:8080/api/v1/redeem \
   -H "Authorization: Bearer $TOKEN" -H 'content-type: application/json' \
-  -d '{"brand_id":2,"product_id":13,"credits_paise":2000}' | jq
+  -d '{"brand_id":2,"product_id":7,"credits_paise":2000}' | jq
 
 # Brand logs a purchase from its POS (API key is on the brand's Reward settings page)
 curl -s -X POST localhost:8080/api/v1/purchases \
