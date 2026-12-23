@@ -16,6 +16,10 @@ Please report suspected vulnerabilities privately through GitHub Security Adviso
 - **Session tokens** are 64-character random bearer tokens. Only a domain-separated SHA-256 digest is stored in `sessions.token`; the raw token exists only in the client cookie or Authorization header.
 - **API keys** are random `sk_brand_…` / `sk_ret_…` keys. Only a domain-separated SHA-256 digest (`api_keys.key_hash`) and a display prefix (`api_keys.key_prefix`) are stored. The plaintext is returned once at creation/rotation/registration and never displayed again. Legacy plaintext `brands.api_key` values are converted to hashes on startup and the legacy column is overwritten with a sentinel.
 - **Login protections**: per-IP buckets, per-account lockout (5 attempts / 15 minutes), and a dummy Argon2 verification when an account does not exist so response timing does not reveal registered emails.
+- **Google sign-in**: OAuth 2.0 authorisation-code flow with PKCE (`S256`). State and verifier are stored hashed in `oauth_states` (10-minute expiry, single-use, bound to an `HttpOnly` + `SameSite=Lax` cookie). Only verified Google emails are accepted; manufacturer/retailer portals never auto-create accounts. Credentials come only from `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` in the environment.
+- **Mobile sign-in (customer portal)**: phone numbers are normalised to E.164 and checked against the Indian mobile shape. OTPs are 6 digits, valid for 10 minutes, capped at 5 verification attempts, rate-limited per IP and phone, and stored only as a salted SHA-256 digest including the phone number. Successful verification consumes the row. Mobile-only customers use a reserved `@phone.sanchay.invalid` placeholder in the legacy email column which is hidden from all public/JSON output.
+- **Passwordless accounts**: accounts created via Google or mobile have an empty password hash; password login and the JSON login API reject them without performing a password check and direct the user to their configured method.
+- **SMS delivery**: Twilio Messages API over HTTPS with `SMS_PROVIDER=twilio` and `TWILIO_*` credentials. The development bypass `SANCHAY_DEV_OTP=true` uses a fixed code and logs a warning; it must never be set in production.
 - **Cookies** are `HttpOnly`, `SameSite=Lax`, `Path=/`, and gain `Secure` when `COOKIE_SECURE=true`.
 - **Password changes** verify the current password with Argon2id, enforce the password policy, store a fresh salted hash and revoke every existing session for that account; the browser making the change receives a new session. Brand password changes are recorded in the audit trail.
 - **Audit trail** (`audit_logs`) is append-only and brand-scoped: settings, API-key rotations, product changes, purchases, win-back runs, retailer terms/status/payouts, manual credit adjustments, model retraining and password changes are recorded with actor, summary and metadata.
@@ -26,7 +30,7 @@ Please report suspected vulnerabilities privately through GitHub Security Adviso
 
 Every response receives:
 
-- `Content-Security-Policy` (`default-src 'self'`, no inline scripts, `object-src 'none'`, `base-uri 'self'`, `frame-ancestors 'none'`, `form-action 'self'`, `upgrade-insecure-requests` over HTTPS)
+- `Content-Security-Policy` (`default-src 'self'`, no inline scripts, `object-src 'none'`, `base-uri 'self'`, `frame-ancestors 'none'`, `form-action 'self'`, `upgrade-insecure-requests` over HTTPS). The only third-party origins allowlisted are for the Firebase web project `sanchay-007`: pinned Firebase JS SDK modules from `https://www.gstatic.com`, gtag/Analytics script from `https://www.googletagmanager.com`, and Firebase/Google Analytics endpoints under `*.googleapis.com`, `*.google-analytics.com`, `*.analytics.google.com` and `*.googletagmanager.com` (script/connect/image directives only). Inline scripts, styles, frames and objects remain blocked.
 - `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: strict-origin-when-cross-origin`
 - `Permissions-Policy` disabling camera, microphone, geolocation, payment and related APIs
 - `Cross-Origin-Opener-Policy: same-origin`, `Cross-Origin-Resource-Policy: same-origin`, `X-Permitted-Cross-Domain-Policies: none`
@@ -41,6 +45,7 @@ Additional controls:
 - IP rate limits (600/min API, 60/min auth, 1200/min web) plus account login buckets.
 - SQLite runs with `secure_delete=ON` so deleted secrets/pages are overwritten, foreign keys enabled and WAL mode.
 - All SQL uses bound parameters; templates use Askama auto-escaping.
+- Client telemetry is limited to Firebase Analytics for the configured web project. The web config in `static/firebase.js` is public client configuration (not a secret); restrict the API key by HTTP referrer in Google Cloud/Firebase console for production. To omit Firebase entirely, remove the `firebase.js` script tag from the templates and the Firebase origins from the CSP.
 - `GET /readyz` is an unauthenticated deep readiness probe that verifies SQLite connectivity and required schema tables without exposing data; `GET /healthz` remains a lightweight liveness probe.
 
 ## Post-quantum cryptography (PQC)
@@ -66,3 +71,4 @@ PQC envelopes do not replace TLS. Always terminate TLS 1.2+ (preferably TLS 1.3)
 5. Keep an eye on `cargo audit`/Dependabot updates and rebuild regularly.
 6. Rate limits are in-process; with multiple replicas, enforce additional limits at the edge/proxy and use unique proxy headers so client IPs are accurate.
 7. Monitor logs for repeated 401/403/429 responses and rotate API keys from the dashboard or `/api/v1/manufacturer/keys` / `/api/v1/retailer/keys` if exposed.
+8. Sign-in providers: keep `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` and `TWILIO_*` in the platform secret store, register only your real `/auth/google/callback` origin with Google, and never set `SANCHAY_DEV_OTP=true` in production. Leave provider variables empty to disable those buttons entirely.

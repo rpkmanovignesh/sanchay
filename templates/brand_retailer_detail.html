@@ -4,7 +4,7 @@
 <header class="page-head">
   <div class="page-head-copy">
     <a class="back-link" href="/brand/retailers">
-      <svg class="icon" aria-hidden="true"><use href="/static/icons.svg?v=3#i-arrow-left"></use></svg>
+      <svg class="icon" aria-hidden="true"><use href="/static/icons.svg?v=4#i-arrow-left"></use></svg>
       All retailers
     </a>
     <p class="eyebrow">Retailer link · invited {{ invited_when }}{% if has_linked_when %} · linked {{ linked_when }}{% endif %}</p>
@@ -24,7 +24,7 @@
           <p class="overline">Terms on this link</p>
           <h2 class="card-title">Commission &amp; monthly bonus</h2>
         </div>
-        <span class="mono mono-soft" aria-hidden="true"><svg class="icon"><use href="/static/icons.svg?v=3#i-retailers"></use></svg></span>
+        <span class="mono mono-soft" aria-hidden="true"><svg class="icon"><use href="/static/icons.svg?v=4#i-retailers"></use></svg></span>
       </div>
       <p class="caption">Current terms: {{ commission_line }} · {{ bonus_line }}. Changes apply to new sales from here on; earnings already logged keep their amount.</p>
       <form method="post" action="/brand/retailers/{{ link_id }}/terms" class="form mt">
@@ -61,7 +61,7 @@
         <p class="hint">Leave both bonus fields blank for no monthly bonus, or fill both. Bonus money is owed to the shop separately and never comes from your customer reward budget.</p>
         <div><button class="btn btn-pine" type="submit">
           Save terms
-          <svg class="icon" aria-hidden="true"><use href="/static/icons.svg?v=3#i-check"></use></svg>
+          <svg class="icon" aria-hidden="true"><use href="/static/icons.svg?v=4#i-check"></use></svg>
         </button></div>
       </form>
     </article>
@@ -74,7 +74,7 @@
           <p class="overline">Settlements</p>
           <h2 class="card-title">Payouts</h2>
         </div>
-        <span class="mono mono-soft" aria-hidden="true"><svg class="icon"><use href="/static/icons.svg?v=3#i-earnings"></use></svg></span>
+        <span class="mono mono-soft" aria-hidden="true"><svg class="icon"><use href="/static/icons.svg?v=4#i-earnings"></use></svg></span>
       </div>
       <div class="big-number">{{ owed }}<span class="big-unit">owed now</span></div>
       <p class="caption mt">Paid to date: {{ paid_total }} · Lifetime earned: {{ lifetime_earned }}.</p>

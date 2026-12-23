@@ -62,6 +62,7 @@ struct RetailerAuthPage {
     email_value: String,
     phone_value: String,
     city_value: String,
+    google_ready: bool,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -73,6 +74,7 @@ fn retailer_auth(
     email_value: String,
     phone_value: String,
     city_value: String,
+    google_ready: bool,
 ) -> Response {
     let flash = cookies::read_flash(headers).unwrap_or_default();
     let page = RetailerAuthPage {
@@ -85,11 +87,13 @@ fn retailer_auth(
         email_value,
         phone_value,
         city_value,
+        google_ready,
     };
     cookies::render(headers, page)
 }
 
-async fn login_page(headers: HeaderMap) -> Response {
+async fn login_page(State(state): State<AppState>, headers: HeaderMap) -> Response {
+    let google_ready = state.cfg.google_configured();
     retailer_auth(
         true,
         &headers,
@@ -98,10 +102,12 @@ async fn login_page(headers: HeaderMap) -> Response {
         String::new(),
         String::new(),
         String::new(),
+        google_ready,
     )
 }
 
-async fn register_page(headers: HeaderMap) -> Response {
+async fn register_page(State(state): State<AppState>, headers: HeaderMap) -> Response {
+    let google_ready = state.cfg.google_configured();
     retailer_auth(
         false,
         &headers,
@@ -110,6 +116,7 @@ async fn register_page(headers: HeaderMap) -> Response {
         String::new(),
         String::new(),
         String::new(),
+        google_ready,
     )
 }
 
@@ -141,6 +148,7 @@ async fn login_submit(
         email.chars().take(254).collect::<String>()
     );
     if state.limiter.hit(&guard_key, 5, 900).is_err() {
+        let google_ready = state.cfg.google_configured();
         return Ok(retailer_auth(
             true,
             &headers,
@@ -149,6 +157,7 @@ async fn login_submit(
             email,
             String::new(),
             String::new(),
+            google_ready,
         ));
     }
     let retailer: Option<Retailer> = sqlx::query_as(
@@ -183,6 +192,7 @@ async fn login_submit(
         auth::verify_dummy_password(&form.password);
     }
 
+    let google_ready = state.cfg.google_configured();
     Ok(retailer_auth(
         true,
         &headers,
@@ -191,6 +201,7 @@ async fn login_submit(
         email,
         String::new(),
         String::new(),
+        google_ready,
     ))
 }
 
@@ -234,6 +245,7 @@ async fn register_submit(
         }
     }
     if !problems.is_empty() {
+        let google_ready = state.cfg.google_configured();
         return Ok(retailer_auth(
             false,
             &headers,
@@ -242,6 +254,7 @@ async fn register_submit(
             email,
             phone,
             city,
+            google_ready,
         ));
     }
 

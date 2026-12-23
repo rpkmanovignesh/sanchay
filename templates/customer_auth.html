@@ -3,67 +3,170 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#F6EFE3">
+  <meta name="theme-color" content="#17132A">
   <title>{% if is_login %}Log in{% else %}Create an account{% endif %} · Sanchay</title>
-  <link rel="icon" type="image/svg+xml" href="/static/favicon.svg?v=3">
-  <link rel="stylesheet" href="/static/app.css?v=3">
-  <script src="/static/sanchay.js?v=3" defer></script>
+  <link rel="icon" type="image/svg+xml" href="/static/favicon.svg?v=4">
+  <link rel="stylesheet" href="/static/app.css?v=4">
+  <link rel="stylesheet" href="/static/theme.css?v=1">
+  <script src="/static/sanchay.js?v=4" defer></script>
+  <script type="module" src="/static/firebase.js?v=1"></script>
 </head>
-<body class="m-body m-auth-body">
-<main class="m-auth">
-  <a class="m-auth-brand" href="/" aria-label="Sanchay home">
-    <svg class="mark mark-lg" viewBox="0 0 32 32" aria-hidden="true"><circle class="mark-ring" cx="12.5" cy="16" r="9"/><circle class="mark-dot" cx="19.5" cy="16" r="9"/></svg>
-    <span class="wordmark-text wordmark-xl">Sanchay</span>
-  </a>
-  <p class="eyebrow">One wallet, many brands</p>
-  <h1 class="display-sm">{% if is_login %}Welcome<br><em>back.</em>{% else %}Start <em>collecting.</em>{% endif %}</h1>
-  <p class="lede">Credits you earn with each brand stay with that brand — separate balances, one quiet place to see them all.</p>
+<body class="m-body m-auth-body auth-customer">
+<main class="auth-stage">
+  <aside class="auth-story">
+    <a class="wordmark wordmark-light" href="/" aria-label="Sanchay home">
+      <svg class="mark" viewBox="0 0 32 32" aria-hidden="true"><circle class="mark-ring" cx="12.5" cy="16" r="9"/><circle class="mark-dot" cx="19.5" cy="16" r="9"/></svg>
+      <span class="wordmark-text">Sanchay</span>
+    </a>
+    <div class="auth-story-copy">
+      <p class="eyebrow eyebrow-light">One wallet · every brand</p>
+      <h1 class="auth-headline">Rewards that<br><em>stay yours.</em></h1>
+      <p class="auth-sub">Each brand keeps its own balance. See every credit, redeem where you earned it, and never lose track of what you're owed.</p>
+    </div>
+    <div class="passbook-preview" aria-hidden="true">
+      <div class="passbook-preview-head"><span>Malt &amp; Moss</span><span>Credits</span></div>
+      <strong>₹ 1,240</strong>
+      <div class="passbook-preview-rule"></div>
+      <div class="passbook-preview-row"><span>Win-back reward</span><span>+₹75</span></div>
+      <div class="passbook-preview-row"><span>Monsoon Blend purchase</span><span>+₹112</span></div>
+    </div>
+    <ul class="auth-points">
+      <li><span>01</span>Brand-locked credits, never pooled</li>
+      <li><span>02</span>Sign in with email, Google or mobile</li>
+      <li><span>03</span>A clear ledger for every rupee</li>
+    </ul>
+  </aside>
 
-  {% if has_flash %}<div class="flash flash-m" role="status"><span class="flash-mark" aria-hidden="true">✓</span><span>{{ flash }}</span></div>{% endif %}
-  {% if has_error %}<div class="alert" role="alert">{{ error }}</div>{% endif %}
+  <section class="auth-entry">
+    <div class="m-auth">
+      <div class="auth-entry-head">
+        <p class="eyebrow">{% if is_login %}Welcome back{% else %}Join Sanchay{% endif %}</p>
+        <h2 class="display-sm">{% if is_login %}Open your <em>wallet.</em>{% else %}Start <em>collecting.</em>{% endif %}</h2>
+        <p class="lede">{% if is_login %}Pick the way you signed up. New here? <a class="text-link" href="/register">Create an account</a>.{% else %}Already collecting? <a class="text-link" href="/login">Log in instead</a>.{% endif %}</p>
+      </div>
 
-  <div class="m-card">
-    {% if is_login %}
-    <form method="post" action="/login" class="form">
-      <label class="field">
-        <span>Email</span>
-        <input class="input" type="email" name="email" value="{{ email_value }}" placeholder="you@example.com" required autocomplete="email">
-      </label>
-      <label class="field">
-        <span>Password</span>
-        <input class="input" type="password" name="password" required autocomplete="current-password">
-      </label>
-      <button class="btn btn-pine btn-block" type="submit">
-        Log in
-        <svg class="icon" aria-hidden="true"><use href="/static/icons.svg?v=3#i-arrow-right"></use></svg>
-      </button>
-    </form>
-    <p class="auth-switch">New here? <a class="text-link" href="/register">Create an account</a></p>
-    {% else %}
-    <form method="post" action="/register" class="form">
-      <label class="field">
-        <span>Your name</span>
-        <input class="input" type="text" name="name" value="{{ name_value }}" placeholder="Meera Nair" required maxlength="80" autocomplete="name">
-      </label>
-      <label class="field">
-        <span>Email</span>
-        <input class="input" type="email" name="email" value="{{ email_value }}" placeholder="you@example.com" required autocomplete="email">
-      </label>
-      <label class="field">
-        <span>Password</span>
-        <input class="input" type="password" name="password" placeholder="At least 8 characters" required minlength="8" autocomplete="new-password">
-      </label>
-      <button class="btn btn-pine btn-block" type="submit">
-        Create account
-        <svg class="icon" aria-hidden="true"><use href="/static/icons.svg?v=3#i-arrow-right"></use></svg>
-      </button>
-    </form>
-    <p class="auth-switch">Already collecting? <a class="text-link" href="/login">Log in</a></p>
-    {% endif %}
-  </div>
+      {% if has_flash %}<div class="flash flash-m" role="status"><span class="flash-mark" aria-hidden="true">✓</span><span>{{ flash }}</span></div>{% endif %}
+      {% if has_error %}<div class="alert" role="alert">{{ error }}</div>{% endif %}
 
-  <div class="demo-note demo-note-m"><span class="dot dot-marigold"></span><span>Try the demo: <code>meera.nair@example.com</code> · <code>demo1234</code></span></div>
-  <p class="m-auth-brandlink"><a class="text-link" href="/">← Sanchay home</a> · Run a brand? <a class="text-link" href="/brand/login">Brand desk →</a> · Run a shop? <a class="text-link" href="/retailer/login">Retailer desk →</a></p>
+      {% if google_ready %}
+      <a class="oauth-btn" href="/auth/google/start?portal=customer">
+        <svg class="oauth-google" viewBox="0 0 24 24" aria-hidden="true">
+          <path fill="#4285F4" d="M23.5 12.27c0-.85-.08-1.66-.22-2.45H12v4.63h6.45a5.52 5.52 0 0 1-2.4 3.62v3h3.88c2.27-2.09 3.57-5.17 3.57-8.8z"/>
+          <path fill="#34A853" d="M12 24c3.24 0 5.96-1.07 7.94-2.91l-3.88-3c-1.07.72-2.45 1.15-4.06 1.15-3.12 0-5.77-2.11-6.71-4.95H1.28v3.1A12 12 0 0 0 12 24z"/>
+          <path fill="#FBBC05" d="M5.29 14.29a7.2 7.2 0 0 1 0-4.58v-3.1H1.28a12 12 0 0 0 0 10.78l4.01-3.1z"/>
+          <path fill="#EA4335" d="M12 4.76c1.76 0 3.34.6 4.58 1.79l3.44-3.44C17.95 1.19 15.24 0 12 0A12 12 0 0 0 1.28 6.61l4.01 3.1C6.23 6.87 8.88 4.76 12 4.76z"/>
+        </svg>
+        <span>Continue with Google</span>
+        <span class="oauth-btn-arrow" aria-hidden="true">→</span>
+      </a>
+
+      <div class="auth-or" aria-hidden="true"><span>or use email{% if sms_ready %} / mobile{% endif %}</span></div>
+      {% else %}
+      <div class="auth-or auth-or-first" aria-hidden="true"><span>email{% if sms_ready %} or mobile{% endif %} sign-in</span></div>
+      {% endif %}
+
+      <div class="auth-tabs" role="tablist" aria-label="Sign-in method">
+        <a class="auth-tab{% if !is_phone %} is-active{% endif %}" href="{% if is_login %}/login{% else %}/register{% endif %}" role="tab"{% if !is_phone %} aria-selected="true"{% endif %}>
+          <svg class="icon" aria-hidden="true"><use href="/static/icons.svg?v=4#i-mail"></use></svg>
+          Email
+        </a>
+        {% if sms_ready %}
+        <a class="auth-tab{% if is_phone %} is-active{% endif %}" href="{% if is_login %}/login{% else %}/register{% endif %}?method=phone" role="tab"{% if is_phone %} aria-selected="true"{% endif %}>
+          <svg class="icon" aria-hidden="true"><use href="/static/icons.svg?v=4#i-phone"></use></svg>
+          Mobile number
+        </a>
+        {% else %}
+        <span class="auth-tab is-disabled" role="tab" aria-disabled="true" title="Mobile sign-in isn't enabled on this deployment">
+          <svg class="icon" aria-hidden="true"><use href="/static/icons.svg?v=4#i-phone"></use></svg>
+          Mobile number
+        </span>
+        {% endif %}
+      </div>
+      {% if !sms_ready %}
+      <p class="auth-note">Mobile verification isn't enabled on this deployment yet — use email{% if google_ready %} or Google{% endif %}.</p>
+      {% endif %}
+
+      <div class="m-card auth-card">
+        {% if is_phone %}
+          {% if is_verify %}
+          <form method="post" action="/auth/phone/verify" class="form">
+            <input type="hidden" name="phone" value="{{ phone_value }}">
+            <div class="otp-head">
+              <span class="auth-step">Step 2 of 2</span>
+              <strong>Enter the 6-digit code</strong>
+              <span class="sub">Sent to {{ phone_value }} · valid for 10 minutes</span>
+            </div>
+            <label class="field">
+              <span>Verification code</span>
+              <input class="input input-otp" type="text" name="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9 ]{6,7}" maxlength="7" placeholder="000000" required autofocus>
+            </label>
+            <label class="field">
+              <span>Your name <span class="field-optional">new customers only</span></span>
+              <input class="input" type="text" name="name" value="{{ name_value }}" placeholder="Meera Nair" maxlength="80" autocomplete="name">
+            </label>
+            <button class="btn btn-pine btn-block" type="submit">
+              Verify &amp; continue
+              <svg class="icon" aria-hidden="true"><use href="/static/icons.svg?v=4#i-arrow-right"></use></svg>
+            </button>
+            <p class="auth-switch">Wrong number? <a class="text-link" href="{% if is_login %}/login{% else %}/register{% endif %}?method=phone">Use a different one</a></p>
+          </form>
+          {% else %}
+          <form method="post" action="/auth/phone/send" class="form">
+            <label class="field">
+              <span>Mobile number</span>
+              <input class="input" type="tel" name="phone" value="{{ phone_value }}" placeholder="+91 98765 43210" required autocomplete="tel" inputmode="tel">
+            </label>
+            <p class="hint">We'll text a one-time 6-digit code. Indian numbers can be entered as 10 digits; add +country code for others.</p>
+            <button class="btn btn-pine btn-block" type="submit">
+              Send code
+              <svg class="icon" aria-hidden="true"><use href="/static/icons.svg?v=4#i-arrow-right"></use></svg>
+            </button>
+          </form>
+          {% endif %}
+        {% else %}
+          {% if is_login %}
+          <form method="post" action="/login" class="form">
+            <label class="field">
+              <span>Email</span>
+              <input class="input" type="email" name="email" value="{{ email_value }}" placeholder="you@example.com" required autocomplete="email">
+            </label>
+            <label class="field">
+              <span>Password</span>
+              <input class="input" type="password" name="password" required autocomplete="current-password">
+            </label>
+            <button class="btn btn-pine btn-block" type="submit">
+              Log in with email
+              <svg class="icon" aria-hidden="true"><use href="/static/icons.svg?v=4#i-arrow-right"></use></svg>
+            </button>
+            <p class="auth-switch">New here? <a class="text-link" href="/register">Create an account</a></p>
+          </form>
+          {% else %}
+          <form method="post" action="/register" class="form">
+            <label class="field">
+              <span>Your name</span>
+              <input class="input" type="text" name="name" value="{{ name_value }}" placeholder="Meera Nair" required maxlength="80" autocomplete="name">
+            </label>
+            <label class="field">
+              <span>Email</span>
+              <input class="input" type="email" name="email" value="{{ email_value }}" placeholder="you@example.com" required autocomplete="email">
+            </label>
+            <label class="field">
+              <span>Password</span>
+              <input class="input" type="password" name="password" placeholder="At least 8 characters" required minlength="8" autocomplete="new-password">
+            </label>
+            <button class="btn btn-pine btn-block" type="submit">
+              Create account with email
+              <svg class="icon" aria-hidden="true"><use href="/static/icons.svg?v=4#i-arrow-right"></use></svg>
+            </button>
+            <p class="auth-switch">Already collecting? <a class="text-link" href="/login">Log in</a></p>
+          </form>
+          {% endif %}
+        {% endif %}
+      </div>
+
+      <p class="m-auth-brandlink"><a class="text-link" href="/">← Sanchay home</a> · Run a brand? <a class="text-link" href="/brand/login">Brand desk →</a> · Run a shop? <a class="text-link" href="/retailer/login">Retailer desk →</a></p>
+    </div>
+  </section>
 </main>
 </body>
 </html>

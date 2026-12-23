@@ -508,13 +508,149 @@ pub async fn load_retailer(pool: &SqlitePool, id: i64) -> Option<crate::models::
 
 pub async fn load_customer(pool: &SqlitePool, id: i64) -> Option<Customer> {
     sqlx::query_as::<_, Customer>(
-        "SELECT id, name, email, password_hash, created_at FROM customers WHERE id = ?",
+        "SELECT id, name, email, phone, password_hash, created_at FROM customers WHERE id = ?",
     )
     .bind(id)
     .fetch_optional(pool)
     .await
     .ok()
     .flatten()
+}
+
+pub async fn customer_by_email(pool: &SqlitePool, email: &str) -> sqlx::Result<Option<Customer>> {
+    sqlx::query_as::<_, Customer>(
+        "SELECT id, name, email, phone, password_hash, created_at FROM customers WHERE email = ? COLLATE NOCASE",
+    )
+    .bind(email)
+    .fetch_optional(pool)
+    .await
+}
+
+async fn customer_by_identity(
+    pool: &SqlitePool,
+    provider: &str,
+    subject: &str,
+) -> sqlx::Result<Option<Customer>> {
+    sqlx::query_as::<_, Customer>(
+        "SELECT c.id, c.name, c.email, c.phone, c.password_hash, c.created_at
+         FROM customers c
+         JOIN customer_identities i ON i.customer_id = c.id
+         WHERE i.provider = ? AND i.subject = ?",
+    )
+    .bind(provider)
+    .bind(subject)
+    .fetch_optional(pool)
+    .await
+}
+
+async fn link_identity(
+    pool: &SqlitePool,
+    customer_id: i64,
+    provider: &str,
+    subject: &str,
+    email: &str,
+) -> sqlx::Result<()> {
+    sqlx::query(
+        "INSERT OR IGNORE INTO customer_identities (customer_id, provider, subject, email, created_at)
+         VALUES (?, ?, ?, ?, ?)",
+    )
+    .bind(customer_id)
+    .bind(provider)
+    .bind(subject)
+    .bind(email)
+    .bind(now_ts())
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+/// Find the customer for a verified Google account, linking by email when the
+/// account already exists, or creating a passwordless customer on first sight.
+pub async fn find_or_create_google_customer(
+    pool: &SqlitePool,
+    subject: &str,
+    email: &str,
+    name: &str,
+) -> anyhow::Result<Customer> {
+    if let Some(existing) = customer_by_identity(pool, "google", subject).await? {
+        return Ok(existing);
+    }
+    let email = email.trim().to_lowercase();
+    if let Some(existing) = customer_by_email(pool, &email).await? {
+        link_identity(pool, existing.id, "google", subject, &email).await?;
+        return Ok(existing);
+    }
+    let display_name = if name.trim().is_empty() {
+        email
+            .split('@')
+            .next()
+            .unwrap_or("Sanchay member")
+            .chars()
+            .take(80)
+            .collect::<String>()
+    } else {
+        name.trim().chars().take(80).collect::<String>()
+    };
+    let customer_id: i64 = sqlx::query_scalar(
+        "INSERT INTO customers (name, email, phone, password_hash, created_at)
+         VALUES (?, ?, '', '', ?) RETURNING id",
+    )
+    .bind(&display_name)
+    .bind(&email)
+    .bind(now_ts())
+    .fetch_one(pool)
+    .await?;
+    link_identity(pool, customer_id, "google", subject, &email).await?;
+    load_customer(pool, customer_id)
+        .await
+        .ok_or_else(|| anyhow::anyhow!("customer vanished after Google sign-up"))
+}
+
+/// Find or create the passwordless customer bound to a verified mobile number.
+pub async fn find_or_create_phone_customer(
+    pool: &SqlitePool,
+    phone: &str,
+    name: &str,
+) -> anyhow::Result<Customer> {
+    if let Some(existing) = customer_by_identity(pool, "phone", phone).await? {
+        return Ok(existing);
+    }
+    let existing: Option<Customer> = sqlx::query_as(
+        "SELECT id, name, email, phone, password_hash, created_at FROM customers WHERE phone = ?",
+    )
+    .bind(phone)
+    .fetch_optional(pool)
+    .await?;
+    if let Some(existing) = existing {
+        link_identity(pool, existing.id, "phone", phone, "").await?;
+        return Ok(existing);
+    }
+    let digits: String = phone.chars().filter(|c| c.is_ascii_digit()).collect();
+    let tail: String = digits
+        .chars()
+        .skip(digits.chars().count().saturating_sub(4))
+        .collect();
+    let fallback = format!("Member {tail}");
+    let display_name = if name.trim().is_empty() {
+        fallback
+    } else {
+        name.trim().chars().take(80).collect::<String>()
+    };
+    let placeholder_email = crate::oauth::synthetic_phone_email(phone);
+    let customer_id: i64 = sqlx::query_scalar(
+        "INSERT INTO customers (name, email, phone, password_hash, created_at)
+         VALUES (?, ?, ?, '', ?) RETURNING id",
+    )
+    .bind(&display_name)
+    .bind(&placeholder_email)
+    .bind(phone)
+    .bind(now_ts())
+    .fetch_one(pool)
+    .await?;
+    link_identity(pool, customer_id, "phone", phone, "").await?;
+    load_customer(pool, customer_id)
+        .await
+        .ok_or_else(|| anyhow::anyhow!("customer vanished after mobile sign-up"))
 }
 
 /// URL-friendly unique-ish slug: lowercase letters, digits and single hyphens.

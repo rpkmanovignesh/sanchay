@@ -9,6 +9,7 @@ pub mod intelligence;
 pub mod ledger;
 pub mod models;
 pub mod money;
+pub mod oauth;
 pub mod pqc;
 pub mod retailers;
 pub mod rewards;

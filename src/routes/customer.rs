@@ -1,9 +1,10 @@
 //! Customer mobile web app: auth, wallet (one balance per brand), shop, redeem.
 
 use askama::Template;
-use axum::extract::{Path, State};
+use axum::extract::{Path, Query, State};
+use axum::http::header;
 use axum::http::HeaderMap;
-use axum::response::Response;
+use axum::response::{IntoResponse, Redirect, Response};
 use axum::routing::{get, post};
 use axum::{Form, Router};
 use serde::Deserialize;
@@ -14,14 +15,23 @@ use crate::cookies;
 use crate::ledger;
 use crate::models::Customer;
 use crate::money::{format_paise, format_signed, input_value, parse_rupees};
+use crate::oauth;
 use crate::rewards::{self, RewardError};
 use crate::timeutil::{fmt_short, now_ts, DAY};
 use crate::AppState;
+
+const OAUTH_STATE_COOKIE: &str = "sanchay_oauth_state";
+const OTP_TTL_SECS: i64 = 600;
+const OTP_MAX_ATTEMPTS: i64 = 5;
 
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/login", get(login_page).post(login_submit))
         .route("/register", get(register_page).post(register_submit))
+        .route("/auth/google/start", get(google_start))
+        .route("/auth/google/callback", get(google_callback))
+        .route("/auth/phone/send", post(phone_send))
+        .route("/auth/phone/verify", post(phone_verify))
         .route("/logout", post(logout))
         .route("/account/password", post(change_password_submit))
         .route("/wallet", get(wallet_page))
@@ -48,34 +58,91 @@ struct CustomerAuthPage {
     has_flash: bool,
     name_value: String,
     email_value: String,
+    phone_value: String,
+    is_phone: bool,
+    is_verify: bool,
+    google_ready: bool,
+    sms_ready: bool,
 }
 
-fn customer_auth(
+struct AuthView {
     is_login: bool,
-    headers: &HeaderMap,
-    error: Option<String>,
+    method: String,
+    phone_value: String,
+    phone_step: String,
     name_value: String,
     email_value: String,
-) -> Response {
+    error: Option<String>,
+}
+
+impl AuthView {
+    fn email(is_login: bool) -> Self {
+        Self {
+            is_login,
+            method: "email".to_string(),
+            phone_value: String::new(),
+            phone_step: "send".to_string(),
+            name_value: String::new(),
+            email_value: String::new(),
+            error: None,
+        }
+    }
+}
+
+fn customer_auth(state: &AppState, headers: &HeaderMap, view: AuthView) -> Response {
     let flash = cookies::read_flash(headers).unwrap_or_default();
     let page = CustomerAuthPage {
-        is_login,
-        error: error.clone().unwrap_or_default(),
-        has_error: error.is_some(),
+        is_login: view.is_login,
+        error: view.error.clone().unwrap_or_default(),
+        has_error: view.error.is_some(),
         has_flash: !flash.is_empty(),
         flash,
-        name_value,
-        email_value,
+        name_value: view.name_value,
+        email_value: view.email_value,
+        is_phone: view.method == "phone",
+        is_verify: view.phone_step == "verify",
+        phone_value: view.phone_value,
+        google_ready: state.cfg.google_configured(),
+        sms_ready: !state.cfg.dev_otp_code.is_empty() || state.cfg.twilio_configured(),
     };
     cookies::render(headers, page)
 }
 
-async fn login_page(headers: HeaderMap) -> Response {
-    customer_auth(true, &headers, None, String::new(), String::new())
+#[derive(Deserialize, Default)]
+struct AuthQuery {
+    method: Option<String>,
+    phone: Option<String>,
+    verify: Option<String>,
 }
 
-async fn register_page(headers: HeaderMap) -> Response {
-    customer_auth(false, &headers, None, String::new(), String::new())
+fn auth_view_from_query(is_login: bool, query: &AuthQuery) -> AuthView {
+    if query.method.as_deref() == Some("phone") {
+        let mut view = AuthView::email(is_login);
+        view.method = "phone".to_string();
+        view.phone_value = query.phone.clone().unwrap_or_default();
+        if query.verify.as_deref() == Some("1") {
+            view.phone_step = "verify".to_string();
+        }
+        view
+    } else {
+        AuthView::email(is_login)
+    }
+}
+
+async fn login_page(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Query(query): Query<AuthQuery>,
+) -> Response {
+    customer_auth(&state, &headers, auth_view_from_query(true, &query))
+}
+
+async fn register_page(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Query(query): Query<AuthQuery>,
+) -> Response {
+    customer_auth(&state, &headers, auth_view_from_query(false, &query))
 }
 
 #[derive(Deserialize)]
@@ -102,23 +169,18 @@ async fn login_submit(
         email.chars().take(254).collect::<String>()
     );
     if state.limiter.hit(&guard_key, 5, 900).is_err() {
-        return Ok(customer_auth(
-            true,
-            &headers,
-            Some("Too many sign-in attempts. Please wait a few minutes and try again.".to_string()),
-            String::new(),
-            email,
-        ));
+        let mut view = AuthView::email(true);
+        view.email_value = email;
+        view.error =
+            Some("Too many sign-in attempts. Please wait a few minutes and try again.".to_string());
+        return Ok(customer_auth(&state, &headers, view));
     }
-    let customer: Option<Customer> = sqlx::query_as(
-        "SELECT id, name, email, password_hash, created_at FROM customers WHERE email = ?",
-    )
-    .bind(&email)
-    .fetch_optional(&state.pool)
-    .await?;
+    let customer: Option<Customer> = auth::customer_by_email(&state.pool, &email).await?;
 
     if let Some(customer) = customer {
-        if auth::verify_password(&form.password, &customer.password_hash) {
+        if customer.password_hash.is_empty() {
+            auth::verify_dummy_password(&form.password);
+        } else if auth::verify_password(&form.password, &customer.password_hash) {
             state.limiter.clear(&guard_key);
             let token =
                 auth::create_session(&state.pool, "customer", customer.id, state.cfg.session_days)
@@ -142,13 +204,10 @@ async fn login_submit(
         auth::verify_dummy_password(&form.password);
     }
 
-    Ok(customer_auth(
-        true,
-        &headers,
-        Some("That email and password don't match a customer account.".to_string()),
-        String::new(),
-        email,
-    ))
+    let mut view = AuthView::email(true);
+    view.email_value = email;
+    view.error = Some("That email and password don't match a customer account.".to_string());
+    Ok(customer_auth(&state, &headers, view))
 }
 
 async fn register_submit(
@@ -179,18 +238,17 @@ async fn register_submit(
         }
     }
     if !problems.is_empty() {
-        return Ok(customer_auth(
-            false,
-            &headers,
-            Some(problems.join(" ")),
-            name,
-            email,
-        ));
+        let mut view = AuthView::email(false);
+        view.name_value = name;
+        view.email_value = email;
+        view.error = Some(problems.join(" "));
+        return Ok(customer_auth(&state, &headers, view));
     }
 
     let password_hash = auth::hash_password(&form.password)?;
     let customer_id: i64 = sqlx::query_scalar(
-        "INSERT INTO customers (name, email, password_hash, created_at) VALUES (?, ?, ?, ?) RETURNING id",
+        "INSERT INTO customers (name, email, phone, password_hash, created_at)
+         VALUES (?, ?, '', ?, ?) RETURNING id",
     )
     .bind(&name)
     .bind(&email)
@@ -208,6 +266,613 @@ async fn register_submit(
             "Welcome to Sanchay, {}! Credits you earn with each brand appear as separate balances here.",
             auth::first_name(&name)
         ),
+    );
+    cookies::append_set_cookie(
+        &mut res,
+        cookies::cookie_for(
+            &token,
+            state.cfg.session_days * DAY,
+            state.cfg.cookie_secure,
+        ),
+    );
+    Ok(res)
+}
+
+// ---------------------------------------------------------------------------
+// Google OAuth 2.0 (authorization code + PKCE)
+// ---------------------------------------------------------------------------
+
+fn origin_for(headers: &HeaderMap, state: &AppState) -> String {
+    if !state.cfg.public_base_url.is_empty() {
+        return state.cfg.public_base_url.clone();
+    }
+    let host = headers
+        .get("x-forwarded-host")
+        .or_else(|| headers.get(header::HOST))
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("localhost:8080")
+        .split(',')
+        .next()
+        .unwrap_or("localhost:8080")
+        .trim()
+        .to_ascii_lowercase();
+    let proto = headers
+        .get("x-forwarded-proto")
+        .and_then(|v| v.to_str().ok())
+        .map(|v| {
+            v.split(',')
+                .next()
+                .unwrap_or("")
+                .trim()
+                .to_ascii_lowercase()
+        })
+        .filter(|v| v == "https" || v == "http")
+        .unwrap_or_else(|| {
+            if state.cfg.cookie_secure {
+                "https".to_string()
+            } else {
+                "http".to_string()
+            }
+        });
+    format!("{proto}://{host}")
+}
+
+fn portal_login_path(portal: &str) -> &'static str {
+    match portal {
+        "brand" => "/brand/login",
+        "retailer" => "/retailer/login",
+        _ => "/login",
+    }
+}
+
+fn oauth_redirect_with_query(location: &str, secure: bool) -> Response {
+    let mut res = Redirect::to(location).into_response();
+    res.headers_mut()
+        .insert(header::CACHE_CONTROL, "no-store".parse().unwrap());
+    if secure {
+        res.headers_mut().insert(
+            header::STRICT_TRANSPORT_SECURITY,
+            "max-age=31536000".parse().unwrap(),
+        );
+    }
+    res
+}
+
+fn clear_oauth_cookie(res: &mut Response, secure: bool) {
+    cookies::append_set_cookie(
+        res,
+        cookies::clear_cookie_header(OAUTH_STATE_COOKIE, secure),
+    );
+}
+
+fn oauth_failure(state: &AppState, portal: &str, message: &str) -> Response {
+    let mut res =
+        cookies::redirect_with_flash(portal_login_path(portal), message, state.cfg.cookie_secure);
+    clear_oauth_cookie(&mut res, state.cfg.cookie_secure);
+    res
+}
+
+#[derive(Deserialize, Default)]
+struct GoogleStartQuery {
+    portal: Option<String>,
+}
+
+async fn google_start(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Query(query): Query<GoogleStartQuery>,
+) -> Result<Response, AppError> {
+    let portal = match query.portal.as_deref() {
+        Some("brand") => "brand",
+        Some("retailer") => "retailer",
+        _ => "customer",
+    };
+    if !state.cfg.google_configured() {
+        return Ok(cookies::redirect_with_flash(
+            portal_login_path(portal),
+            "Google sign-in isn't enabled on this deployment yet. Use email or mobile instead.",
+            state.cfg.cookie_secure,
+        ));
+    }
+    let now = now_ts();
+    let _ = sqlx::query("DELETE FROM oauth_states WHERE expires_at <= ?")
+        .bind(now)
+        .execute(&state.pool)
+        .await;
+
+    let oauth_state = oauth::random_state();
+    let verifier = auth::random_token("pkce_", 64);
+    let challenge = oauth::pkce_challenge(&verifier);
+    let state_hash = auth::sha256_hex(oauth_state.as_bytes());
+    sqlx::query(
+        "INSERT INTO oauth_states (state_hash, verifier, portal, created_at, expires_at)
+         VALUES (?, ?, ?, ?, ?)",
+    )
+    .bind(&state_hash)
+    .bind(&verifier)
+    .bind(portal)
+    .bind(now)
+    .bind(now + OTP_TTL_SECS)
+    .execute(&state.pool)
+    .await?;
+
+    let redirect_uri = format!("{}/auth/google/callback", origin_for(&headers, &state));
+    let url = oauth::google_auth_url(
+        &state.cfg.google_client_id,
+        &redirect_uri,
+        &oauth_state,
+        &challenge,
+    );
+    let mut res = oauth_redirect_with_query(&url, state.cfg.cookie_secure);
+    cookies::append_set_cookie(
+        &mut res,
+        cookies::set_cookie_header(
+            OAUTH_STATE_COOKIE,
+            &oauth_state,
+            OTP_TTL_SECS,
+            state.cfg.cookie_secure,
+        ),
+    );
+    Ok(res)
+}
+
+#[derive(Deserialize, Default)]
+struct GoogleCallbackQuery {
+    code: Option<String>,
+    state: Option<String>,
+    error: Option<String>,
+}
+
+async fn google_callback(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Query(query): Query<GoogleCallbackQuery>,
+) -> Result<Response, AppError> {
+    if let Some(err) = query.error.as_deref() {
+        let mut portal_guess = "customer";
+        if let Some(raw) = query.state.as_deref() {
+            let hash = auth::sha256_hex(raw.as_bytes());
+            if let Ok(Some(found)) = sqlx::query_scalar::<_, String>(
+                "SELECT portal FROM oauth_states WHERE state_hash = ?",
+            )
+            .bind(&hash)
+            .fetch_optional(&state.pool)
+            .await
+            {
+                portal_guess = match found.as_str() {
+                    "brand" => "brand",
+                    "retailer" => "retailer",
+                    _ => "customer",
+                };
+            }
+        }
+        let msg = if err == "access_denied" {
+            "Google sign-in was cancelled."
+        } else {
+            "Google sign-in could not be completed. Please try again."
+        };
+        return Ok(oauth_failure(&state, portal_guess, msg));
+    }
+    let (Some(raw_state), Some(code)) = (query.state.as_deref(), query.code.as_deref()) else {
+        return Ok(oauth_failure(
+            &state,
+            "customer",
+            "Google sign-in response was incomplete. Please try again.",
+        ));
+    };
+    let state_hash = auth::sha256_hex(raw_state.as_bytes());
+    let row: Option<(String, String, i64, Option<i64>)> = sqlx::query_as(
+        "SELECT portal, verifier, expires_at, consumed_at FROM oauth_states WHERE state_hash = ?",
+    )
+    .bind(&state_hash)
+    .fetch_optional(&state.pool)
+    .await?;
+    let Some((portal, verifier, expires_at, consumed_at)) = row else {
+        return Ok(oauth_failure(
+            &state,
+            "customer",
+            "Your Google sign-in session expired. Please try again.",
+        ));
+    };
+    let cookie_state = cookies::get_cookie(&headers, OAUTH_STATE_COOKIE);
+    if cookie_state.as_deref() != Some(raw_state) {
+        return Ok(oauth_failure(
+            &state,
+            &portal,
+            "Your Google sign-in session expired. Please try again.",
+        ));
+    }
+    let now = now_ts();
+    if consumed_at.is_some() || expires_at <= now {
+        return Ok(oauth_failure(
+            &state,
+            &portal,
+            "Your Google sign-in session expired. Please try again.",
+        ));
+    }
+    // Single-use state: consume it before any network call.
+    let consumed = sqlx::query(
+        "UPDATE oauth_states SET consumed_at = ? WHERE state_hash = ? AND consumed_at IS NULL",
+    )
+    .bind(now)
+    .bind(&state_hash)
+    .execute(&state.pool)
+    .await?;
+    if consumed.rows_affected() != 1 {
+        return Ok(oauth_failure(
+            &state,
+            &portal,
+            "Your Google sign-in session expired. Please try again.",
+        ));
+    }
+
+    let redirect_uri = format!("{}/auth/google/callback", origin_for(&headers, &state));
+    let access_token = match oauth::exchange_google_code(
+        &state.cfg.google_client_id,
+        &state.cfg.google_client_secret,
+        &redirect_uri,
+        code,
+        &verifier,
+    )
+    .await
+    {
+        Ok(token) => token,
+        Err(message) => return Ok(oauth_failure(&state, &portal, &message)),
+    };
+    let user = match oauth::fetch_google_user(&access_token).await {
+        Ok(user) => user,
+        Err(message) => return Ok(oauth_failure(&state, &portal, &message)),
+    };
+    if user.sub.is_empty() || !user.email_verified || !auth::valid_email(&user.email) {
+        return Ok(oauth_failure(
+            &state,
+            &portal,
+            "Your Google account needs a verified email address to sign in.",
+        ));
+    }
+
+    let (kind, id, target, message): (&str, i64, &str, String) = match portal.as_str() {
+        "brand" => {
+            let brand: Option<(i64, String)> =
+                sqlx::query_as("SELECT id, name FROM brands WHERE email = ? COLLATE NOCASE")
+                    .bind(&user.email)
+                    .fetch_optional(&state.pool)
+                    .await?;
+            let Some((id, name)) = brand else {
+                return Ok(oauth_failure(
+                    &state,
+                    "brand",
+                    "No brand desk uses that Google email yet. Create a brand account with email first.",
+                ));
+            };
+            (
+                "brand",
+                id,
+                "/brand",
+                format!(
+                    "Signed in with Google. Welcome back, {}.",
+                    auth::first_name(&name)
+                ),
+            )
+        }
+        "retailer" => {
+            let retailer: Option<(i64, String)> =
+                sqlx::query_as("SELECT id, name FROM retailers WHERE email = ? COLLATE NOCASE")
+                    .bind(&user.email)
+                    .fetch_optional(&state.pool)
+                    .await?;
+            let Some((id, name)) = retailer else {
+                return Ok(oauth_failure(
+                    &state,
+                    "retailer",
+                    "No retailer desk uses that Google email yet. Create a retailer account first.",
+                ));
+            };
+            (
+                "retailer",
+                id,
+                "/retailer",
+                format!(
+                    "Signed in with Google. Welcome back, {}.",
+                    auth::first_name(&name)
+                ),
+            )
+        }
+        _ => {
+            let customer = auth::find_or_create_google_customer(
+                &state.pool,
+                &user.sub,
+                &user.email,
+                &user.name,
+            )
+            .await?;
+            (
+                "customer",
+                customer.id,
+                "/wallet",
+                format!(
+                    "Signed in with Google. Welcome, {}.",
+                    auth::first_name(&customer.name)
+                ),
+            )
+        }
+    };
+
+    let token = auth::create_session(&state.pool, kind, id, state.cfg.session_days).await?;
+    let mut res = cookies::redirect_with_flash(target, &message, state.cfg.cookie_secure);
+    cookies::append_set_cookie(
+        &mut res,
+        cookies::cookie_for(
+            &token,
+            state.cfg.session_days * DAY,
+            state.cfg.cookie_secure,
+        ),
+    );
+    clear_oauth_cookie(&mut res, state.cfg.cookie_secure);
+    Ok(res)
+}
+
+// ---------------------------------------------------------------------------
+// Mobile number OTP
+// ---------------------------------------------------------------------------
+
+#[derive(Deserialize)]
+struct PhoneSendForm {
+    phone: String,
+}
+
+#[derive(Deserialize)]
+struct PhoneVerifyForm {
+    phone: String,
+    code: String,
+    #[serde(default)]
+    name: String,
+}
+
+fn phone_view(is_login: bool, step: &str, phone: &str, error: Option<String>) -> AuthView {
+    let mut view = AuthView::email(is_login);
+    view.method = "phone".to_string();
+    view.phone_step = step.to_string();
+    view.phone_value = phone.to_string();
+    view.error = error;
+    view
+}
+
+async fn phone_send(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Form(form): Form<PhoneSendForm>,
+) -> Result<Response, AppError> {
+    let raw_phone = form.phone.trim().to_string();
+    let phone = match oauth::normalize_phone(&raw_phone) {
+        Ok(phone) => phone,
+        Err(message) => {
+            return Ok(customer_auth(
+                &state,
+                &headers,
+                phone_view(false, "send", &raw_phone, Some(message)),
+            ));
+        }
+    };
+    let guard_key = format!("otp:send:{phone}");
+    if state.limiter.hit(&guard_key, 3, OTP_TTL_SECS).is_err() {
+        return Ok(customer_auth(
+            &state,
+            &headers,
+            phone_view(
+                false,
+                "send",
+                &phone,
+                Some(
+                    "Too many codes requested. Wait a few minutes before trying again.".to_string(),
+                ),
+            ),
+        ));
+    }
+    let dev_mode = !state.cfg.dev_otp_code.is_empty();
+    if !dev_mode && !state.cfg.twilio_configured() {
+        return Ok(customer_auth(
+            &state,
+            &headers,
+            phone_view(
+                false,
+                "send",
+                &phone,
+                Some("Mobile verification isn't enabled on this deployment yet. Use email or Google instead.".to_string()),
+            ),
+        ));
+    }
+
+    let now = now_ts();
+    let code = if dev_mode {
+        state.cfg.dev_otp_code.clone()
+    } else {
+        oauth::otp_code()
+    };
+    let salt = oauth::otp_salt();
+    let code_hash = oauth::otp_hash(&salt, &phone, &code);
+
+    let _ = sqlx::query("DELETE FROM phone_otps WHERE expires_at <= ?")
+        .bind(now)
+        .execute(&state.pool)
+        .await;
+    sqlx::query("UPDATE phone_otps SET consumed_at = ? WHERE phone = ? AND consumed_at IS NULL")
+        .bind(now)
+        .bind(&phone)
+        .execute(&state.pool)
+        .await?;
+    sqlx::query(
+        "INSERT INTO phone_otps (phone, code_hash, attempts, created_at, expires_at)
+         VALUES (?, ?, 0, ?, ?)",
+    )
+    .bind(&phone)
+    .bind(&code_hash)
+    .bind(now)
+    .bind(now + OTP_TTL_SECS)
+    .execute(&state.pool)
+    .await?;
+
+    if !dev_mode {
+        if let Err(message) = oauth::send_otp_sms(&state.cfg, &phone, &code).await {
+            return Ok(customer_auth(
+                &state,
+                &headers,
+                phone_view(false, "send", &phone, Some(message)),
+            ));
+        }
+    }
+
+    let message = if dev_mode {
+        format!("Development mode: your verification code is {code}.")
+    } else {
+        format!("We sent a 6-digit code to {phone}. It expires in 10 minutes.")
+    };
+    let location = format!(
+        "/login?method=phone&phone={}&verify=1",
+        cookies::percent_encode(&phone)
+    );
+    Ok(cookies::redirect_with_flash(
+        &location,
+        &message,
+        state.cfg.cookie_secure,
+    ))
+}
+
+async fn phone_verify(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Form(form): Form<PhoneVerifyForm>,
+) -> Result<Response, AppError> {
+    let phone = match oauth::normalize_phone(&form.phone) {
+        Ok(phone) => phone,
+        Err(message) => {
+            return Ok(customer_auth(
+                &state,
+                &headers,
+                phone_view(false, "send", &form.phone, Some(message)),
+            ));
+        }
+    };
+    let guard_key = format!("otp:verify:{phone}");
+    if state.limiter.hit(&guard_key, 10, OTP_TTL_SECS).is_err() {
+        return Ok(customer_auth(
+            &state,
+            &headers,
+            phone_view(
+                false,
+                "verify",
+                &phone,
+                Some("Too many attempts. Wait a few minutes and request a new code.".to_string()),
+            ),
+        ));
+    }
+    let code: String = form
+        .code
+        .chars()
+        .filter(|c| c.is_ascii_digit())
+        .take(6)
+        .collect();
+    if code.len() != 6 {
+        return Ok(customer_auth(
+            &state,
+            &headers,
+            phone_view(
+                false,
+                "verify",
+                &phone,
+                Some("Enter the 6-digit code from your SMS.".to_string()),
+            ),
+        ));
+    }
+
+    let now = now_ts();
+    let row: Option<(i64, String, i64, i64)> = sqlx::query_as(
+        "SELECT id, code_hash, attempts, expires_at FROM phone_otps
+         WHERE phone = ? AND consumed_at IS NULL ORDER BY id DESC LIMIT 1",
+    )
+    .bind(&phone)
+    .fetch_optional(&state.pool)
+    .await?;
+    let Some((otp_id, code_hash, attempts, expires_at)) = row else {
+        return Ok(customer_auth(
+            &state,
+            &headers,
+            phone_view(
+                false,
+                "send",
+                &phone,
+                Some("That code is no longer valid. Request a new one.".to_string()),
+            ),
+        ));
+    };
+    if expires_at <= now {
+        let _ = sqlx::query("UPDATE phone_otps SET consumed_at = ? WHERE id = ?")
+            .bind(now)
+            .bind(otp_id)
+            .execute(&state.pool)
+            .await;
+        return Ok(customer_auth(
+            &state,
+            &headers,
+            phone_view(
+                false,
+                "send",
+                &phone,
+                Some("That code expired. Request a new one.".to_string()),
+            ),
+        ));
+    }
+    if attempts >= OTP_MAX_ATTEMPTS {
+        let _ = sqlx::query("UPDATE phone_otps SET consumed_at = ? WHERE id = ?")
+            .bind(now)
+            .bind(otp_id)
+            .execute(&state.pool)
+            .await;
+        return Ok(customer_auth(
+            &state,
+            &headers,
+            phone_view(
+                false,
+                "send",
+                &phone,
+                Some("Too many incorrect attempts. Request a new code.".to_string()),
+            ),
+        ));
+    }
+    if !oauth::verify_otp_hash(&code_hash, &phone, &code) {
+        sqlx::query("UPDATE phone_otps SET attempts = attempts + 1 WHERE id = ?")
+            .bind(otp_id)
+            .execute(&state.pool)
+            .await?;
+        return Ok(customer_auth(
+            &state,
+            &headers,
+            phone_view(
+                false,
+                "verify",
+                &phone,
+                Some("That code isn't right. Check the digits and try again.".to_string()),
+            ),
+        ));
+    }
+
+    sqlx::query("UPDATE phone_otps SET consumed_at = ? WHERE id = ?")
+        .bind(now)
+        .bind(otp_id)
+        .execute(&state.pool)
+        .await?;
+
+    let customer = auth::find_or_create_phone_customer(&state.pool, &phone, &form.name).await?;
+    state.limiter.clear(&guard_key);
+    let token =
+        auth::create_session(&state.pool, "customer", customer.id, state.cfg.session_days).await?;
+    let mut res = cookies::redirect_with_flash(
+        "/wallet",
+        &format!(
+            "Verified {phone}. Welcome, {}.",
+            auth::first_name(&customer.name)
+        ),
+        state.cfg.cookie_secure,
     );
     cookies::append_set_cookie(
         &mut res,

@@ -5,9 +5,11 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#F6EFE3">
   <title>{% block title %}Sanchay{% endblock %} · Sanchay</title>
-  <link rel="icon" type="image/svg+xml" href="/static/favicon.svg?v=3">
-  <link rel="stylesheet" href="/static/app.css?v=3">
-  <script src="/static/sanchay.js?v=3" defer></script>
+  <link rel="icon" type="image/svg+xml" href="/static/favicon.svg?v=4">
+  <link rel="stylesheet" href="/static/app.css?v=4">
+  <link rel="stylesheet" href="/static/theme.css?v=1">
+  <script src="/static/sanchay.js?v=4" defer></script>
+  <script type="module" src="/static/firebase.js?v=1"></script>
 </head>
 <body class="m-body">
 <a class="skip-link" href="#main">Skip to wallet</a>
@@ -21,7 +23,7 @@
       <span class="m-avatar" aria-hidden="true">{{ first_name|truncate(1) }}</span>
       <form method="post" action="/logout">
         <button class="link-btn" type="submit">
-          <svg class="icon" aria-hidden="true"><use href="/static/icons.svg?v=3#i-logout"></use></svg>
+          <svg class="icon" aria-hidden="true"><use href="/static/icons.svg?v=4#i-logout"></use></svg>
           Log out
         </button>
       </form>
@@ -40,14 +42,14 @@
 
   <nav class="m-tabs" aria-label="Customer navigation">
     <a class="m-tab{% if active == "wallet" %} is-active{% endif %}" href="/wallet"{% if active == "wallet" %} aria-current="page"{% endif %}>
-      <svg class="icon" aria-hidden="true"><use href="/static/icons.svg?v=3#i-wallet"></use></svg>
+      <svg class="icon" aria-hidden="true"><use href="/static/icons.svg?v=4#i-wallet"></use></svg>
       <span>Wallet</span>
     </a>
     <span class="m-dock-mark" aria-hidden="true">
-      <svg class="icon" aria-hidden="true"><use href="/static/icons.svg?v=3#i-leaf"></use></svg>
+      <svg class="icon" aria-hidden="true"><use href="/static/icons.svg?v=4#i-leaf"></use></svg>
     </span>
     <a class="m-tab{% if active == "shop" %} is-active{% endif %}" href="/shop"{% if active == "shop" %} aria-current="page"{% endif %}>
-      <svg class="icon" aria-hidden="true"><use href="/static/icons.svg?v=3#i-explore"></use></svg>
+      <svg class="icon" aria-hidden="true"><use href="/static/icons.svg?v=4#i-explore"></use></svg>
       <span>Explore</span>
     </a>
   </nav>

@@ -12,6 +12,7 @@ use super::{json_error, ApiCustomer, AppError};
 use crate::auth;
 use crate::ledger;
 use crate::models::Customer;
+use crate::oauth;
 use crate::rewards::{self, IssueOutcome, RewardError};
 use crate::timeutil::{iso, now_ts};
 use crate::AppState;
@@ -58,7 +59,15 @@ struct PurchaseReq {
 }
 
 fn customer_json(customer: &Customer) -> Value {
-    json!({ "id": customer.id, "name": customer.name, "email": customer.email })
+    let mut value = json!({
+        "id": customer.id,
+        "name": customer.name,
+        "email": if oauth::is_placeholder_email(&customer.email) { "" } else { customer.email.as_str() },
+    });
+    if !customer.phone.is_empty() {
+        value["phone"] = json!(customer.phone);
+    }
+    value
 }
 
 pub(crate) fn reward_error(err: RewardError) -> Response {
@@ -175,7 +184,7 @@ async fn api_login(
         ));
     }
     let customer: Option<Customer> = sqlx::query_as(
-        "SELECT id, name, email, password_hash, created_at FROM customers WHERE email = ?",
+        "SELECT id, name, email, phone, password_hash, created_at FROM customers WHERE email = ?",
     )
     .bind(&email)
     .fetch_optional(&state.pool)
@@ -189,6 +198,14 @@ async fn api_login(
             "Invalid email or password",
         ));
     };
+    if customer.password_hash.is_empty() {
+        auth::verify_dummy_password(&req.password);
+        return Ok(json_error(
+            StatusCode::UNAUTHORIZED,
+            "invalid_credentials",
+            "This account uses Google or mobile sign-in. Use the app or set a password first.",
+        ));
+    }
     if !auth::verify_password(&req.password, &customer.password_hash) {
         return Ok(json_error(
             StatusCode::UNAUTHORIZED,

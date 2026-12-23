@@ -19,10 +19,14 @@ struct TestApp {
 
 impl TestApp {
     async fn new() -> Self {
+        Self::with_config(|_| {}).await
+    }
+
+    async fn with_config(tweak: impl FnOnce(&mut Config)) -> Self {
         let dir = tempfile::tempdir().expect("tempdir");
         let url = format!("sqlite://{}/security.db", dir.path().display());
         let pool = db::connect(&url).await.expect("connect + migrate");
-        let cfg = Config {
+        let mut cfg = Config {
             database_url: url,
             bind_addr: "127.0.0.1:0".to_string(),
             platform_fee_bps: 1000,
@@ -33,7 +37,16 @@ impl TestApp {
             winback_cooldown_days: 45,
             winback_max_per_180_days: 2,
             winback_max_per_run: 50,
+            google_client_id: String::new(),
+            google_client_secret: String::new(),
+            public_base_url: String::new(),
+            sms_provider: String::new(),
+            twilio_account_sid: String::new(),
+            twilio_auth_token: String::new(),
+            twilio_from_number: String::new(),
+            dev_otp_code: String::new(),
         };
+        tweak(&mut cfg);
         let key = pqc::PqcKey::generate().expect("pqc key");
         let state = AppState::with_pqc(pool, cfg, key);
         let app = routes::app(state.clone());
@@ -128,6 +141,12 @@ async fn security_headers_origin_guard_and_body_limit() {
         .to_str()
         .unwrap()
         .contains("frame-ancestors 'none'"));
+    let csp = headers["content-security-policy"].to_str().unwrap();
+    assert!(
+        csp.contains("script-src 'self' https://www.gstatic.com https://www.googletagmanager.com")
+    );
+    assert!(csp.contains("connect-src 'self' https://*.googleapis.com"));
+    assert!(csp.contains("https://*.google-analytics.com"));
     assert!(!headers["content-security-policy"]
         .to_str()
         .unwrap()
@@ -632,7 +651,9 @@ async fn public_landing_page_and_embedded_static_assets() {
     assert!(html.contains("href=\"/retailer/register\""));
     assert!(html.contains("href=\"/login\""));
     assert!(html.contains("/api/v1/security/pqc"));
-    assert!(html.contains("/static/sanchay.js?v=3"));
+    assert!(html.contains("/static/sanchay.js?v=4"));
+    assert!(html.contains("/static/theme.css?v=1"));
+    assert!(html.contains("/static/firebase.js?v=1"));
     assert!(html.contains("data-webgl=\"constellation\""));
     assert!(!html.contains("style=\""));
 
@@ -647,6 +668,17 @@ async fn public_landing_page_and_embedded_static_assets() {
     assert!(css.contains(".site-hero"));
     assert!(css.contains(".portal-grid"));
 
+    let (status, headers, theme_css) = app
+        .send_raw(Method::GET, "/static/theme.css", &[], None)
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(headers["content-type"], "text/css; charset=utf-8");
+    assert_eq!(headers["cache-control"], "public, max-age=3600");
+    let theme_css = String::from_utf8_lossy(&theme_css);
+    assert!(theme_css.contains(".auth-stage"));
+    assert!(theme_css.contains(".passbook-preview"));
+    assert!(theme_css.contains(".oauth-btn"));
+
     let (status, headers, js) = app
         .send_raw(Method::GET, "/static/sanchay.js", &[], None)
         .await;
@@ -657,6 +689,18 @@ async fn public_landing_page_and_embedded_static_assets() {
     assert!(js.contains("constellation"));
     assert!(js.contains("getContext('webgl'"));
     assert!(js.contains("prefers-reduced-motion"));
+
+    let (status, headers, firebase_js) = app
+        .send_raw(Method::GET, "/static/firebase.js", &[], None)
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(headers["content-type"], "text/javascript; charset=utf-8");
+    assert_eq!(headers["cache-control"], "public, max-age=3600");
+    let firebase_js = String::from_utf8_lossy(&firebase_js);
+    assert!(firebase_js.contains("projectId: \"sanchay-007\""));
+    assert!(firebase_js.contains("measurementId: \"G-Z5MCS67Q8N\""));
+    assert!(firebase_js.contains("firebasejs/13.5.1/firebase-app.js"));
+    assert!(firebase_js.contains("getAnalytics"));
 
     let (status, headers, icons) = app
         .send_raw(Method::GET, "/static/icons.svg", &[], None)
@@ -1125,4 +1169,260 @@ async fn brand_dashboard_intelligence_pages_and_exports_render() {
         .await;
     assert_eq!(status, StatusCode::OK);
     assert!(String::from_utf8_lossy(&body).contains("Manual credit adjustment"));
+}
+
+fn set_cookie_value(headers: &HeaderMap, name: &str) -> Option<String> {
+    for value in headers.get_all("set-cookie").iter() {
+        let Ok(raw) = value.to_str() else { continue };
+        let first = raw.split(';').next().unwrap_or("");
+        if let Some((k, v)) = first.split_once('=') {
+            if k.trim() == name {
+                return Some(v.trim().to_string());
+            }
+        }
+    }
+    None
+}
+
+#[tokio::test]
+async fn auth_options_explain_when_unconfigured_and_mobile_otp_signs_in() {
+    let app = TestApp::with_config(|cfg| {
+        cfg.dev_otp_code = "123456".to_string();
+    })
+    .await;
+
+    // Google is not configured: its button is hidden and direct hits return a clear message.
+    let (status, _, body) = app.send_raw(Method::GET, "/login", &[], None).await;
+    assert_eq!(status, StatusCode::OK);
+    let html = String::from_utf8_lossy(&body);
+    assert!(html.contains("action=\"/login\""));
+    assert!(html.contains("/login?method=phone"));
+    assert!(!html.contains("/auth/google/start"));
+    let (status, _, body) = app
+        .send_raw(Method::GET, "/login?method=phone", &[], None)
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let html = String::from_utf8_lossy(&body);
+    assert!(html.contains("action=\"/auth/phone/send\""));
+    let (status, headers, _) = app
+        .send_raw(Method::GET, "/auth/google/start?portal=customer", &[], None)
+        .await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    assert_eq!(headers["location"], "/login");
+    let flash = set_cookie_value(&headers, "sanchay_flash").expect("flash cookie");
+    assert!(flash.contains("Google%20sign-in%20isn%27t%20enabled"));
+
+    // Brand login still renders its email form with Google unconfigured.
+    let (status, _, body) = app.send_raw(Method::GET, "/brand/login", &[], None).await;
+    assert_eq!(status, StatusCode::OK);
+    let html = String::from_utf8_lossy(&body);
+    assert!(html.contains("action=\"/brand/login\""));
+    assert!(!html.contains("/auth/google/start"));
+
+    // Request an OTP in local development mode.
+    let (status, headers, _) = app
+        .send_raw(
+            Method::POST,
+            "/auth/phone/send",
+            &[("content-type", "application/x-www-form-urlencoded")],
+            Some(b"phone=98765+43210".to_vec()),
+        )
+        .await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    assert_eq!(
+        headers["location"],
+        "/login?method=phone&phone=%2B919876543210&verify=1"
+    );
+    let flash = set_cookie_value(&headers, "sanchay_flash").expect("flash cookie");
+    assert!(flash.contains("123456"));
+
+    // The verify step asks for the 6-digit code sent to the normalised number.
+    let (status, _, body) = app
+        .send_raw(
+            Method::GET,
+            "/login?method=phone&phone=%2B919876543210&verify=1",
+            &[],
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let html = String::from_utf8_lossy(&body);
+    assert!(html.contains("action=\"/auth/phone/verify\""));
+    assert!(html.contains("+919876543210"));
+    assert!(html.contains("input-otp"));
+
+    // A wrong code is rejected and counted, not signed in.
+    let (status, headers, body) = app
+        .send_raw(
+            Method::POST,
+            "/auth/phone/verify",
+            &[("content-type", "application/x-www-form-urlencoded")],
+            Some(b"phone=9876543210&code=000000&name=Phone+User".to_vec()),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(set_cookie_value(&headers, "sanchay_session").is_none());
+    let html = String::from_utf8_lossy(&body);
+    assert!(html.contains("Check the digits"));
+    let attempts: i64 = sqlx::query_scalar(
+        "SELECT attempts FROM phone_otps WHERE phone = '+919876543210' ORDER BY id DESC LIMIT 1",
+    )
+    .fetch_one(&app.state.pool)
+    .await
+    .unwrap();
+    assert_eq!(attempts, 1);
+
+    // The right code creates the mobile-only customer and a session.
+    let (status, headers, _) = app
+        .send_raw(
+            Method::POST,
+            "/auth/phone/verify",
+            &[("content-type", "application/x-www-form-urlencoded")],
+            Some(b"phone=9876543210&code=123456&name=Phone+User".to_vec()),
+        )
+        .await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    assert_eq!(headers["location"], "/wallet");
+    let session = set_cookie_value(&headers, "sanchay_session").expect("session cookie");
+    assert!(session.len() >= 48);
+
+    let row: (String, String, String, String) = sqlx::query_as(
+        "SELECT name, email, phone, password_hash FROM customers WHERE phone = '+919876543210'",
+    )
+    .fetch_one(&app.state.pool)
+    .await
+    .unwrap();
+    assert_eq!(row.0, "Phone User");
+    assert_eq!(row.1, "919876543210@phone.sanchay.invalid");
+    assert_eq!(row.2, "+919876543210");
+    assert!(
+        row.3.is_empty(),
+        "mobile-only customers have no password hash"
+    );
+    let identity: (String, String) = sqlx::query_as(
+        "SELECT provider, subject FROM customer_identities WHERE customer_id = (SELECT id FROM customers WHERE phone = '+919876543210')",
+    )
+    .fetch_one(&app.state.pool)
+    .await
+    .unwrap();
+    assert_eq!(identity.0, "phone");
+    assert_eq!(identity.1, "+919876543210");
+    let consumed: Option<i64> = sqlx::query_scalar(
+        "SELECT consumed_at FROM phone_otps WHERE phone = '+919876543210' ORDER BY id DESC LIMIT 1",
+    )
+    .fetch_one(&app.state.pool)
+    .await
+    .unwrap();
+    assert!(consumed.is_some());
+
+    let cookie_header = format!("sanchay_session={session}");
+    let (status, _, body) = app
+        .send_raw(
+            Method::GET,
+            "/wallet",
+            &[("cookie", cookie_header.as_str())],
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let html = String::from_utf8_lossy(&body);
+    assert!(html.contains("Phone"));
+
+    // The used code cannot be replayed.
+    let (status, headers, body) = app
+        .send_raw(
+            Method::POST,
+            "/auth/phone/verify",
+            &[("content-type", "application/x-www-form-urlencoded")],
+            Some(b"phone=9876543210&code=123456&name=Phone+User".to_vec()),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(set_cookie_value(&headers, "sanchay_session").is_none());
+    let html = String::from_utf8_lossy(&body);
+    assert!(html.contains("no longer valid"));
+}
+
+#[tokio::test]
+async fn google_buttons_show_only_when_oauth_is_configured() {
+    let app = TestApp::with_config(|cfg| {
+        cfg.google_client_id = "test-client-id.apps.googleusercontent.com".to_string();
+        cfg.google_client_secret = "test-secret".to_string();
+        cfg.public_base_url = "https://sanchay.example".to_string();
+        cfg.cookie_secure = true;
+    })
+    .await;
+
+    for (path, portal) in [
+        ("/login", "customer"),
+        ("/brand/login", "brand"),
+        ("/retailer/login", "retailer"),
+    ] {
+        let (status, _, body) = app.send_raw(Method::GET, path, &[], None).await;
+        assert_eq!(status, StatusCode::OK);
+        let html = String::from_utf8_lossy(&body);
+        assert!(
+            html.contains("Continue with Google"),
+            "{path} missing Google button"
+        );
+        assert!(html.contains(&format!("/auth/google/start?portal={portal}")));
+    }
+
+    // Starting the flow creates a single-use PKCE state bound by an HttpOnly cookie.
+    let (status, headers, _) = app
+        .send_raw(Method::GET, "/auth/google/start?portal=brand", &[], None)
+        .await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    let location = headers["location"].to_str().unwrap();
+    assert!(location.starts_with("https://accounts.google.com/o/oauth2/v2/auth?"));
+    assert!(location.contains("client_id=test-client-id.apps.googleusercontent.com"));
+    assert!(
+        location.contains("redirect_uri=https%3A%2F%2Fsanchay.example%2Fauth%2Fgoogle%2Fcallback")
+    );
+    assert!(location.contains("code_challenge_method=S256"));
+    assert!(location.contains("state="));
+    let state_cookie = set_cookie_value(&headers, "sanchay_oauth_state").expect("state cookie");
+    assert!(
+        set_cookie_value(&headers, "sanchay_oauth_state")
+            .unwrap()
+            .len()
+            == 64
+    );
+    let state_param = location
+        .split("state=")
+        .nth(1)
+        .unwrap()
+        .split('&')
+        .next()
+        .unwrap();
+    assert_eq!(state_cookie, state_param);
+    let row: (String, String, i64, Option<i64>) = sqlx::query_as(
+        "SELECT portal, verifier, expires_at, consumed_at FROM oauth_states WHERE state_hash = ?",
+    )
+    .bind(auth::sha256_hex(state_param.as_bytes()))
+    .fetch_one(&app.state.pool)
+    .await
+    .unwrap();
+    assert_eq!(row.0, "brand");
+    assert!(!row.1.is_empty());
+    assert!(row.3.is_none());
+
+    // A callback with a mismatched state is rejected and the state is not consumed.
+    let (status, headers, _) = app
+        .send_raw(
+            Method::GET,
+            &format!("/auth/google/callback?code=abc&state={state_param}"),
+            &[("cookie", "sanchay_oauth_state=wrong-state")],
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    assert_eq!(headers["location"], "/brand/login");
+    let consumed: Option<i64> =
+        sqlx::query_scalar("SELECT consumed_at FROM oauth_states WHERE state_hash = ?")
+            .bind(auth::sha256_hex(state_param.as_bytes()))
+            .fetch_one(&app.state.pool)
+            .await
+            .unwrap();
+    assert!(consumed.is_none());
 }

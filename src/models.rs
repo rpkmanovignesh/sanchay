@@ -22,6 +22,7 @@ pub struct Customer {
     pub id: i64,
     pub name: String,
     pub email: String,
+    pub phone: String,
     pub password_hash: String,
     pub created_at: i64,
 }

@@ -450,8 +450,16 @@ pub async fn security_headers(State(state): State<AppState>, req: Request, next:
         "x-permitted-cross-domain-policies",
         HeaderValue::from_static("none"),
     );
+    // Firebase JS SDK + Analytics: allow only the pinned gstatic SDK and the
+    // Google Analytics/gtag/firebase endpoints. Everything else stays 'self'.
     let mut csp = String::from(
-        "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'",
+        "default-src 'self'; \
+         script-src 'self' https://www.gstatic.com https://www.googletagmanager.com; \
+         style-src 'self'; \
+         img-src 'self' data: https://*.google-analytics.com https://*.googletagmanager.com; \
+         font-src 'self'; \
+         connect-src 'self' https://*.googleapis.com https://*.google-analytics.com https://*.analytics.google.com https://*.googletagmanager.com; \
+         object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'",
     );
     if https {
         csp.push_str("; upgrade-insecure-requests");

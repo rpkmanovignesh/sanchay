@@ -5,9 +5,11 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#F6EFE3">
   <title>{% block title %}Brand desk{% endblock %} · Sanchay</title>
-  <link rel="icon" type="image/svg+xml" href="/static/favicon.svg?v=3">
-  <link rel="stylesheet" href="/static/app.css?v=3">
-  <script src="/static/sanchay.js?v=3" defer></script>
+  <link rel="icon" type="image/svg+xml" href="/static/favicon.svg?v=4">
+  <link rel="stylesheet" href="/static/app.css?v=4">
+  <link rel="stylesheet" href="/static/theme.css?v=1">
+  <script src="/static/sanchay.js?v=4" defer></script>
+  <script type="module" src="/static/firebase.js?v=1"></script>
 </head>
 <body class="brand-body">
 <a class="skip-link" href="#main">Skip to ledger</a>
@@ -33,37 +35,37 @@
         <p class="side-label">Programme</p>
         <a class="side-link{% if active == "overview" %} is-active{% endif %}" href="/brand">
           <span class="side-num">01</span>
-          <svg class="icon" aria-hidden="true"><use href="/static/icons.svg?v=3#i-overview"></use></svg>
+          <svg class="icon" aria-hidden="true"><use href="/static/icons.svg?v=4#i-overview"></use></svg>
           <span>Overview</span>
           {% if active == "overview" %}<span class="side-pip" aria-hidden="true"></span>{% endif %}
         </a>
         <a class="side-link{% if active == "purchases" %} is-active{% endif %}" href="/brand/purchases">
           <span class="side-num">02</span>
-          <svg class="icon" aria-hidden="true"><use href="/static/icons.svg?v=3#i-purchases"></use></svg>
+          <svg class="icon" aria-hidden="true"><use href="/static/icons.svg?v=4#i-purchases"></use></svg>
           <span>Purchases</span>
           {% if active == "purchases" %}<span class="side-pip" aria-hidden="true"></span>{% endif %}
         </a>
         <a class="side-link{% if active == "customers" %} is-active{% endif %}" href="/brand/customers">
           <span class="side-num">03</span>
-          <svg class="icon" aria-hidden="true"><use href="/static/icons.svg?v=3#i-customers"></use></svg>
+          <svg class="icon" aria-hidden="true"><use href="/static/icons.svg?v=4#i-customers"></use></svg>
           <span>Customers</span>
           {% if active == "customers" %}<span class="side-pip" aria-hidden="true"></span>{% endif %}
         </a>
         <a class="side-link{% if active == "intelligence" %} is-active{% endif %}" href="/brand/intelligence">
           <span class="side-num">04</span>
-          <svg class="icon" aria-hidden="true"><use href="/static/icons.svg?v=3#i-intelligence"></use></svg>
+          <svg class="icon" aria-hidden="true"><use href="/static/icons.svg?v=4#i-intelligence"></use></svg>
           <span>Intelligence</span>
           {% if active == "intelligence" %}<span class="side-pip" aria-hidden="true"></span>{% endif %}
         </a>
         <a class="side-link{% if active == "retailers" %} is-active{% endif %}" href="/brand/retailers">
           <span class="side-num">05</span>
-          <svg class="icon" aria-hidden="true"><use href="/static/icons.svg?v=3#i-retailers"></use></svg>
+          <svg class="icon" aria-hidden="true"><use href="/static/icons.svg?v=4#i-retailers"></use></svg>
           <span>Retailers</span>
           {% if active == "retailers" %}<span class="side-pip" aria-hidden="true"></span>{% endif %}
         </a>
         <a class="side-link{% if active == "winback" %} is-active{% endif %}" href="/brand/winback">
           <span class="side-num">06</span>
-          <svg class="icon" aria-hidden="true"><use href="/static/icons.svg?v=3#i-winback"></use></svg>
+          <svg class="icon" aria-hidden="true"><use href="/static/icons.svg?v=4#i-winback"></use></svg>
           <span>Win-back</span>
           {% if active == "winback" %}<span class="side-pip" aria-hidden="true"></span>{% endif %}
         </a>
@@ -71,7 +73,7 @@
         <p class="side-label">Catalogue</p>
         <a class="side-link{% if active == "products" %} is-active{% endif %}" href="/brand/products">
           <span class="side-num">07</span>
-          <svg class="icon" aria-hidden="true"><use href="/static/icons.svg?v=3#i-products"></use></svg>
+          <svg class="icon" aria-hidden="true"><use href="/static/icons.svg?v=4#i-products"></use></svg>
           <span>Products</span>
           {% if active == "products" %}<span class="side-pip" aria-hidden="true"></span>{% endif %}
         </a>
@@ -79,19 +81,19 @@
         <p class="side-label">Rules &amp; controls</p>
         <a class="side-link{% if active == "settings" %} is-active{% endif %}" href="/brand/settings">
           <span class="side-num">08</span>
-          <svg class="icon" aria-hidden="true"><use href="/static/icons.svg?v=3#i-settings"></use></svg>
+          <svg class="icon" aria-hidden="true"><use href="/static/icons.svg?v=4#i-settings"></use></svg>
           <span>Reward settings</span>
           {% if active == "settings" %}<span class="side-pip" aria-hidden="true"></span>{% endif %}
         </a>
         <a class="side-link{% if active == "fees" %} is-active{% endif %}" href="/brand/fees">
           <span class="side-num">09</span>
-          <svg class="icon" aria-hidden="true"><use href="/static/icons.svg?v=3#i-fees"></use></svg>
+          <svg class="icon" aria-hidden="true"><use href="/static/icons.svg?v=4#i-fees"></use></svg>
           <span>Platform fees</span>
           {% if active == "fees" %}<span class="side-pip" aria-hidden="true"></span>{% endif %}
         </a>
         <a class="side-link{% if active == "audit" %} is-active{% endif %}" href="/brand/audit">
           <span class="side-num">10</span>
-          <svg class="icon" aria-hidden="true"><use href="/static/icons.svg?v=3#i-audit"></use></svg>
+          <svg class="icon" aria-hidden="true"><use href="/static/icons.svg?v=4#i-audit"></use></svg>
           <span>Audit trail</span>
           {% if active == "audit" %}<span class="side-pip" aria-hidden="true"></span>{% endif %}
         </a>
@@ -106,7 +108,7 @@
 
     <form method="post" action="/brand/logout" class="side-foot">
       <button type="submit" class="link-btn">
-        <svg class="icon" aria-hidden="true"><use href="/static/icons.svg?v=3#i-logout"></use></svg>
+        <svg class="icon" aria-hidden="true"><use href="/static/icons.svg?v=4#i-logout"></use></svg>
         Log out
       </button>
       <span>Sanchay · brand desk</span>
@@ -123,7 +125,7 @@
       </div>
       <div class="topbar-tools">
         <a class="topbar-search" href="/brand/customers">
-          <svg class="icon" aria-hidden="true"><use href="/static/icons.svg?v=3#i-search"></use></svg>
+          <svg class="icon" aria-hidden="true"><use href="/static/icons.svg?v=4#i-search"></use></svg>
           <span>Find a customer…</span>
         </a>
         <span class="avatar" title="{{ brand_name }}" aria-hidden="true">{{ brand_name|truncate(1) }}</span>

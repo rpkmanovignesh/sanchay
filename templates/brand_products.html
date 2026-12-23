@@ -23,7 +23,7 @@
         {% for p in products %}
         <div class="product-row">
           <div class="product-main">
-            <span class="mono mono-soft" aria-hidden="true"><svg class="icon"><use href="/static/icons.svg?v=3#i-products"></use></svg></span>
+            <span class="mono mono-soft" aria-hidden="true"><svg class="icon"><use href="/static/icons.svg?v=4#i-products"></use></svg></span>
             <strong>{{ p.name }}</strong>
             <span class="pill {% if p.in_stock %}pill-pine{% else %}pill-muted{% endif %}">{{ p.status }}</span>
           </div>
@@ -50,7 +50,7 @@
           <p class="overline">New arrival</p>
           <h2 class="card-title">Add a product</h2>
         </div>
-        <span class="mono mono-gold" aria-hidden="true"><svg class="icon"><use href="/static/icons.svg?v=3#i-plus"></use></svg></span>
+        <span class="mono mono-gold" aria-hidden="true"><svg class="icon"><use href="/static/icons.svg?v=4#i-plus"></use></svg></span>
       </div>
       <form method="post" action="/brand/products" class="form">
         <label class="field">
@@ -63,7 +63,7 @@
         </label>
         <button type="submit" class="btn btn-pine btn-block">
           Add product
-          <svg class="icon" aria-hidden="true"><use href="/static/icons.svg?v=3#i-arrow-right"></use></svg>
+          <svg class="icon" aria-hidden="true"><use href="/static/icons.svg?v=4#i-arrow-right"></use></svg>
         </button>
       </form>
     </article>

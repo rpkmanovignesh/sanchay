@@ -5,9 +5,11 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#F6EFE3">
   <title>{% block title %}Retailer desk{% endblock %} · Sanchay</title>
-  <link rel="icon" type="image/svg+xml" href="/static/favicon.svg?v=3">
-  <link rel="stylesheet" href="/static/app.css?v=3">
-  <script src="/static/sanchay.js?v=3" defer></script>
+  <link rel="icon" type="image/svg+xml" href="/static/favicon.svg?v=4">
+  <link rel="stylesheet" href="/static/app.css?v=4">
+  <link rel="stylesheet" href="/static/theme.css?v=1">
+  <script src="/static/sanchay.js?v=4" defer></script>
+  <script type="module" src="/static/firebase.js?v=1"></script>
 </head>
 <body class="brand-body">
 <a class="skip-link" href="#main">Skip to ledger</a>
@@ -33,13 +35,13 @@
         <p class="side-label">Counter</p>
         <a class="side-link{% if active == "overview" %} is-active{% endif %}" href="/retailer">
           <span class="side-num">01</span>
-          <svg class="icon" aria-hidden="true"><use href="/static/icons.svg?v=3#i-overview"></use></svg>
+          <svg class="icon" aria-hidden="true"><use href="/static/icons.svg?v=4#i-overview"></use></svg>
           <span>Overview</span>
           {% if active == "overview" %}<span class="side-pip" aria-hidden="true"></span>{% endif %}
         </a>
         <a class="side-link{% if active == "sell" %} is-active{% endif %}" href="/retailer/sell">
           <span class="side-num">02</span>
-          <svg class="icon" aria-hidden="true"><use href="/static/icons.svg?v=3#i-sell"></use></svg>
+          <svg class="icon" aria-hidden="true"><use href="/static/icons.svg?v=4#i-sell"></use></svg>
           <span>Log a sale</span>
           {% if active == "sell" %}<span class="side-pip" aria-hidden="true"></span>{% endif %}
         </a>
@@ -47,7 +49,7 @@
         <p class="side-label">Money</p>
         <a class="side-link{% if active == "earnings" %} is-active{% endif %}" href="/retailer/earnings">
           <span class="side-num">03</span>
-          <svg class="icon" aria-hidden="true"><use href="/static/icons.svg?v=3#i-earnings"></use></svg>
+          <svg class="icon" aria-hidden="true"><use href="/static/icons.svg?v=4#i-earnings"></use></svg>
           <span>Earnings &amp; payouts</span>
           {% if active == "earnings" %}<span class="side-pip" aria-hidden="true"></span>{% endif %}
         </a>
@@ -62,7 +64,7 @@
 
     <form method="post" action="/retailer/logout" class="side-foot">
       <button type="submit" class="link-btn">
-        <svg class="icon" aria-hidden="true"><use href="/static/icons.svg?v=3#i-logout"></use></svg>
+        <svg class="icon" aria-hidden="true"><use href="/static/icons.svg?v=4#i-logout"></use></svg>
         Log out
       </button>
       <span>Sanchay · retailer desk</span>
@@ -79,7 +81,7 @@
       </div>
       <div class="topbar-tools">
         <a class="topbar-search" href="/retailer/sell">
-          <svg class="icon" aria-hidden="true"><use href="/static/icons.svg?v=3#i-sell"></use></svg>
+          <svg class="icon" aria-hidden="true"><use href="/static/icons.svg?v=4#i-sell"></use></svg>
           <span>Record a counter sale</span>
         </a>
         <span class="avatar avatar-warm" title="{{ retailer_name }}" aria-hidden="true">{{ retailer_name|truncate(1) }}</span>

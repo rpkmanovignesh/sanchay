@@ -9,7 +9,7 @@
   </div>
   <div class="head-actions">
     <a class="btn btn-ghost" href="#invite-retailer">
-      <svg class="icon" aria-hidden="true"><use href="/static/icons.svg?v=3#i-plus"></use></svg>
+      <svg class="icon" aria-hidden="true"><use href="/static/icons.svg?v=4#i-plus"></use></svg>
       Invite a shop
     </a>
   </div>
@@ -74,7 +74,7 @@
             {% if l.owed_positive %}<strong class="credit">{{ l.owed }}</strong>{% else %}<strong class="muted-strong">{{ l.owed }}</strong>{% endif %}
           </div>
           <a class="retailer-open" href="/brand/retailers/{{ l.id }}" aria-label="Open {{ l.display_name }}">
-            <svg class="icon" aria-hidden="true"><use href="/static/icons.svg?v=3#i-arrow-right"></use></svg>
+            <svg class="icon" aria-hidden="true"><use href="/static/icons.svg?v=4#i-arrow-right"></use></svg>
           </a>
         </div>
         {% endfor %}
@@ -102,7 +102,7 @@
           <p class="overline">Add a shop</p>
           <h2 class="card-title">Invite a retailer</h2>
         </div>
-        <span class="mono mono-gold" aria-hidden="true"><svg class="icon"><use href="/static/icons.svg?v=3#i-store"></use></svg></span>
+        <span class="mono mono-gold" aria-hidden="true"><svg class="icon"><use href="/static/icons.svg?v=4#i-store"></use></svg></span>
       </div>
       {% if has_error %}<div class="alert" role="alert">{{ error }}</div>{% endif %}
       <form method="post" action="/brand/retailers/invite" class="form">
@@ -142,7 +142,7 @@
         <p class="hint">Leave both bonus fields blank for no monthly bonus, or fill both to pay it once a month when attributed sales reach the threshold.</p>
         <button class="btn btn-pine btn-block" type="submit">
           Send invitation
-          <svg class="icon" aria-hidden="true"><use href="/static/icons.svg?v=3#i-arrow-right"></use></svg>
+          <svg class="icon" aria-hidden="true"><use href="/static/icons.svg?v=4#i-arrow-right"></use></svg>
         </button>
       </form>
       <p class="caption mt">Terms are saved on this link and can be edited later from the retailer's page.</p>

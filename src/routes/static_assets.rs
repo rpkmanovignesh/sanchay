@@ -12,11 +12,19 @@ fn lookup(path: &str) -> Option<(&'static [u8], &'static str)> {
             include_bytes!("../../static/app.css"),
             "text/css; charset=utf-8",
         ),
+        "theme.css" => (
+            include_bytes!("../../static/theme.css"),
+            "text/css; charset=utf-8",
+        ),
         "favicon.svg" => (include_bytes!("../../static/favicon.svg"), "image/svg+xml"),
         "logo.svg" => (include_bytes!("../../static/logo.svg"), "image/svg+xml"),
         "icons.svg" => (include_bytes!("../../static/icons.svg"), "image/svg+xml"),
         "sanchay.js" => (
             include_bytes!("../../static/sanchay.js"),
+            "text/javascript; charset=utf-8",
+        ),
+        "firebase.js" => (
+            include_bytes!("../../static/firebase.js"),
             "text/javascript; charset=utf-8",
         ),
         "fonts/Fraunces-italic-latin-ext.woff2" => (

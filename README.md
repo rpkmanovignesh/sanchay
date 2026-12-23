@@ -30,6 +30,25 @@ cargo run              # http://localhost:8080 (public landing page with portals
 
 On first run the empty SQLite file is created, migrations run, and demo data is seeded automatically (`SEED_ON_EMPTY=true`).
 
+### Sign-in options (Google · Email · Mobile)
+
+Email + password works out of the box. Google and mobile-number sign-in stay hidden until configured; no credentials are committed to the repository. Set these in `.env` or your hosting provider's environment:
+
+| Variable | Purpose |
+| --- | --- |
+| `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | Google OAuth 2.0 **Web application** client. Add `https://<your-domain>/auth/google/callback` (and `http://localhost:8080/auth/google/callback` for local use) to Authorised redirect URIs. |
+| `PUBLIC_BASE_URL` | Public origin behind a proxy, e.g. `https://sanchay.example`. Used to build the callback URL; defaults to the request host. |
+| `SMS_PROVIDER=twilio`, `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_FROM_NUMBER` | Mobile OTP delivery for the customer portal through Twilio (E.164 sender, e.g. `+14155550123`). |
+| `SANCHAY_DEV_OTP=true` (+ optional `SANCHAY_DEV_OTP_CODE`, default `123456`) | **Local development only**: accepts a fixed OTP and sends no SMS. Never enable in production. |
+
+How it behaves:
+
+- **Google**: authorisation-code flow with PKCE (S256) and a single-use state stored hashed in `oauth_states` and bound to an `HttpOnly` cookie. Customers are matched by verified Google email or created on first sign-in (verified email required). Brand and retailer portals only sign in existing accounts whose verified email matches.
+- **Mobile (customer portal)**: numbers are normalised to E.164 (10-digit Indian numbers gain `+91`). A 6-digit code is stored only as a salted SHA-256 hash, expires in 10 minutes, allows 5 attempts, and is rate-limited. Mobile-only customers get a reserved placeholder email internally and their phone number is used as the public contact everywhere.
+- **Adding methods**: passwordless accounts (Google or mobile) can add an email + password later using the same verified email; until then they have no password hash, and password login explains that clearly.
+
+If `GOOGLE_*` or Twilio variables are missing, the corresponding buttons are hidden and direct hits to `/auth/google/start` redirect with an explanatory message instead of erroring.
+
 ### Demo logins
 
 Every demo account uses the password **`demo1234`**.
@@ -83,7 +102,8 @@ src/
   intelligence.rs  trained churn, sales-response, win-back, demand/frequency, segments, budget plan, affinity, anomalies
   audit.rs       append-only brand audit trail helper
   winback.rs     overdue check, value/cadence guards + automatic win-back issuance
-  auth.rs        Argon2id passwords, hashed sessions/API keys, limiter, validation
+  auth.rs        Argon2id passwords, hashed sessions/API keys, limiter, validation, identity linking
+  oauth.rs       Google OAuth (PKCE), mobile OTP hashing/verification, Twilio SMS sender
   pqc.rs         hybrid X25519 + ML-KEM-768 + XChaCha20-Poly1305 seal/open
   seed.rs        deterministic demo data
   cookies.rs     dependency-free cookie + flash helpers
@@ -129,7 +149,7 @@ Dockerfile, docker-compose.yml
 **Security & cryptography**
 - Passwords: Argon2id with per-password salts; constant-work dummy verify for unknown login emails.
 - Sessions & API keys: only SHA-256 domain-separated digests are stored. API keys are `sk_brand_…` / `sk_ret_…`, listed only by prefix, revocable, and scoped to their principal.
-- Headers on every response: strict CSP, `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, Referrer-Policy, Permissions-Policy, COOP/CORP, `Cache-Control: no-store` (static assets cacheable), HSTS over HTTPS.
+- Headers on every response: strict CSP (`script-src 'self'` plus allowlisted Firebase/Analytics origins for telemetry), `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, Referrer-Policy, Permissions-Policy, COOP/CORP, `Cache-Control: no-store` (static assets cacheable), HSTS over HTTPS.
 - Transport: HTTPS redirect with `COOKIE_SECURE=true` / `FORCE_HTTPS=true`, Host header validation, 160 KiB body limit, 20-second timeout, per-IP rate buckets, per-account login lockout.
 - Database: SQLite `secure_delete=ON`, WAL, foreign keys, all queries bound; legacy plaintext brand API keys are migrated to hashes on startup and legacy sessions are invalidated.
 - **Post-quantum cryptography:** hybrid `X25519 + ML-KEM-768` KEM (FIPS 203) with `XChaCha20-Poly1305` via `pqc-kem`. Published at `GET /api/v1/security/pqc`; API clients may seal request bodies with `X-Sanchay-PQC: sealed` (AAD binds method + path) and request sealed responses with an ephemeral `X-Sanchay-PQC-Response-Key`. Server key comes from `SANCHAY_PQC_SECRET_KEY` / `PQC_KEY_FILE` or is ephemeral for local dev. See [`docs/API.md`](docs/API.md#post-quantum-transport-envelopes) and [`SECURITY.md`](SECURITY.md).
@@ -140,7 +160,7 @@ Dockerfile, docker-compose.yml
 - Existing customer Android API and `POST /api/v1/purchases` remain compatible and also accept optional PQC envelopes.
 
 **Customer mobile web**
-- Register / log in.
+- Register / log in with email + password, Google, or a mobile number OTP (each method appears when configured).
 - **Wallet**: one card per brand the customer has activity with — balance in ₹ with Indian digit grouping, four most recent ledger entries, link to spend at that brand. No cross-brand total anywhere.
 - **Explore / Shop**: all brands, product list per brand, redeem form prefilled with `min(balance, price)`, clear flash feedback (credits spent, card amount, credits earned back, or why a reward was skipped).
 - Mobile-first light UI with bottom tab bar, safe-area padding, self-hosted fonts.
@@ -308,6 +328,16 @@ Production notes:
 - Set `SEED_ON_EMPTY=false` for a clean production database.
 - Configure `PLATFORM_FEE_BPS` and `CHURN_MARGIN_PCT` as needed.
 - Review [`SECURITY.md`](SECURITY.md) for the full deployment checklist and the honest limits of any web security guarantee.
+
+### Firebase Analytics
+
+The web surfaces (landing page, brand desk, retailer desk and customer web app) are wired to the Firebase project **`sanchay-007`** via `static/firebase.js`:
+
+- `static/firebase.js` holds the Firebase web config (public client configuration — not a credential) and initialises `firebase/app` plus `firebase/analytics` (measurement ID `G-Z5MCS67Q8N`) using pinned ES modules from `https://www.gstatic.com/firebasejs/13.5.1/`.
+- Every base/auth template loads it as `<script type="module" src="/static/firebase.js?v=1">`; the asset is embedded in the binary like the other static files.
+- `src/routes/mod.rs` allowlists only the origins needed by the Firebase SDK and Google Analytics in the CSP (`script-src`, `connect-src`, `img-src`); inline scripts remain forbidden.
+- Analytics initialises only when the browser supports it (`isSupported()`); otherwise the app continues normally. The initialised instances are exposed as `window.sanchayFirebase` (`{ app, analytics }`), and a `sanchay:firebase-ready` event fires when Analytics is active.
+- For production, restrict the web API key to your own domains in Google Cloud console (APIs & Services → Credentials → HTTP referrers). Firebase Auth, Firestore and the Android Firebase SDK are not wired here; the Android app would additionally need a registered Android app and its `google-services.json`.
 
 ### Configuration
 

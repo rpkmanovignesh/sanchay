@@ -3,11 +3,13 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#123E2B">
+  <meta name="theme-color" content="#17132A">
   <title>{% if is_login %}Retailer login{% else %}Link your shop{% endif %} · Sanchay</title>
-  <link rel="icon" type="image/svg+xml" href="/static/favicon.svg?v=3">
-  <link rel="stylesheet" href="/static/app.css?v=3">
-  <script src="/static/sanchay.js?v=3" defer></script>
+  <link rel="icon" type="image/svg+xml" href="/static/favicon.svg?v=4">
+  <link rel="stylesheet" href="/static/app.css?v=4">
+  <link rel="stylesheet" href="/static/theme.css?v=1">
+  <script src="/static/sanchay.js?v=4" defer></script>
+  <script type="module" src="/static/firebase.js?v=1"></script>
 </head>
 <body class="auth-body">
 <main class="auth-split">
@@ -34,7 +36,7 @@
     <div class="auth-card">
       <div class="auth-sheet-top">
         <p class="overline">{% if is_login %}Welcome back{% else %}Retailer account{% endif %}</p>
-        <span class="auth-badge"><svg class="icon" aria-hidden="true"><use href="/static/icons.svg?v=3#i-retailers"></use></svg> Retailer desk</span>
+        <span class="auth-badge"><svg class="icon" aria-hidden="true"><use href="/static/icons.svg?v=4#i-retailers"></use></svg> Retailer desk</span>
       </div>
       <h2 class="display-sm">{% if is_login %}Log in to your desk{% else %}Link your shop{% endif %}</h2>
 
@@ -42,6 +44,19 @@
       {% if has_error %}<div class="alert" role="alert">{{ error }}</div>{% endif %}
 
       {% if is_login %}
+      {% if google_ready %}
+      <a class="oauth-btn" href="/auth/google/start?portal=retailer">
+        <svg class="oauth-google" viewBox="0 0 24 24" aria-hidden="true">
+          <path fill="#4285F4" d="M23.5 12.27c0-.85-.08-1.66-.22-2.45H12v4.63h6.45a5.52 5.52 0 0 1-2.4 3.62v3h3.88c2.27-2.09 3.57-5.17 3.57-8.8z"/>
+          <path fill="#34A853" d="M12 24c3.24 0 5.96-1.07 7.94-2.91l-3.88-3c-1.07.72-2.45 1.15-4.06 1.15-3.12 0-5.77-2.11-6.71-4.95H1.28v3.1A12 12 0 0 0 12 24z"/>
+          <path fill="#FBBC05" d="M5.29 14.29a7.2 7.2 0 0 1 0-4.58v-3.1H1.28a12 12 0 0 0 0 10.78l4.01-3.1z"/>
+          <path fill="#EA4335" d="M12 4.76c1.76 0 3.34.6 4.58 1.79l3.44-3.44C17.95 1.19 15.24 0 12 0A12 12 0 0 0 1.28 6.61l4.01 3.1C6.23 6.87 8.88 4.76 12 4.76z"/>
+        </svg>
+        <span>Continue with Google</span>
+        <span class="oauth-btn-arrow" aria-hidden="true">→</span>
+      </a>
+      <div class="auth-or" aria-hidden="true"><span>or with work email</span></div>
+      {% endif %}
       <form method="post" action="/retailer/login" class="form">
         <label class="field">
           <span>Work email</span>
@@ -53,7 +68,7 @@
         </label>
         <button class="btn btn-pine btn-block" type="submit">
           Log in
-          <svg class="icon" aria-hidden="true"><use href="/static/icons.svg?v=3#i-arrow-right"></use></svg>
+          <svg class="icon" aria-hidden="true"><use href="/static/icons.svg?v=4#i-arrow-right"></use></svg>
         </button>
       </form>
       <p class="auth-switch">New retailer? <a class="text-link" href="/retailer/register">Create a retailer account</a></p>
@@ -84,13 +99,11 @@
         <p class="hint">Use the same email a brand invited. Invitations waiting on that email activate as soon as you register.</p>
         <button class="btn btn-pine btn-block" type="submit">
           Create retailer account
-          <svg class="icon" aria-hidden="true"><use href="/static/icons.svg?v=3#i-arrow-right"></use></svg>
+          <svg class="icon" aria-hidden="true"><use href="/static/icons.svg?v=4#i-arrow-right"></use></svg>
         </button>
       </form>
       <p class="auth-switch">Already have a desk? <a class="text-link" href="/retailer/login">Log in</a></p>
       {% endif %}
-
-      <div class="demo-note"><span class="dot dot-marigold"></span><span>Demo retailer: <code>hello@greenleafgrocers.in</code> · <code>demo1234</code></span></div>
     </div>
     <p class="auth-foot"><a class="text-link" href="/">← Sanchay home</a> · <a class="text-link" href="/login">Customer app →</a> · Run a brand? <a class="text-link" href="/brand/login">Open the brand desk →</a></p>
   </section>

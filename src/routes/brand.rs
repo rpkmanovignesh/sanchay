@@ -21,6 +21,7 @@ use crate::money::{
     format_paise, format_percent, format_signed, input_value, parse_percent_bps, parse_rupees,
     percent_input,
 };
+use crate::oauth;
 use crate::retailers;
 use crate::rewards::{self, IssueOutcome};
 use crate::timeutil::{fmt_date, fmt_datetime, fmt_month_label, month_key, now_ts, DAY};
@@ -64,6 +65,7 @@ struct BrandAuthPage {
     has_flash: bool,
     name_value: String,
     email_value: String,
+    google_ready: bool,
 }
 
 fn brand_auth(
@@ -72,6 +74,7 @@ fn brand_auth(
     error: Option<String>,
     name_value: String,
     email_value: String,
+    google_ready: bool,
 ) -> Response {
     let flash = cookies::read_flash(headers).unwrap_or_default();
     let page = BrandAuthPage {
@@ -82,16 +85,33 @@ fn brand_auth(
         flash,
         name_value,
         email_value,
+        google_ready,
     };
     cookies::render(headers, page)
 }
 
-async fn login_page(headers: HeaderMap) -> Response {
-    brand_auth(true, &headers, None, String::new(), String::new())
+async fn login_page(State(state): State<AppState>, headers: HeaderMap) -> Response {
+    let google_ready = state.cfg.google_configured();
+    brand_auth(
+        true,
+        &headers,
+        None,
+        String::new(),
+        String::new(),
+        google_ready,
+    )
 }
 
-async fn register_page(headers: HeaderMap) -> Response {
-    brand_auth(false, &headers, None, String::new(), String::new())
+async fn register_page(State(state): State<AppState>, headers: HeaderMap) -> Response {
+    let google_ready = state.cfg.google_configured();
+    brand_auth(
+        false,
+        &headers,
+        None,
+        String::new(),
+        String::new(),
+        google_ready,
+    )
 }
 
 #[derive(Deserialize)]
@@ -118,12 +138,14 @@ async fn login_submit(
         email.chars().take(254).collect::<String>()
     );
     if state.limiter.hit(&guard_key, 5, 900).is_err() {
+        let google_ready = state.cfg.google_configured();
         return Ok(brand_auth(
             true,
             &headers,
             Some("Too many sign-in attempts. Please wait a few minutes and try again.".to_string()),
             String::new(),
             email,
+            google_ready,
         ));
     }
     let brand: Option<Brand> = sqlx::query_as(
@@ -157,12 +179,14 @@ async fn login_submit(
         auth::verify_dummy_password(&form.password);
     }
 
+    let google_ready = state.cfg.google_configured();
     Ok(brand_auth(
         true,
         &headers,
         Some("That email and password don't match a brand account.".to_string()),
         String::new(),
         email,
+        google_ready,
     ))
 }
 
@@ -197,12 +221,14 @@ async fn register_submit(
         }
     }
     if !problems.is_empty() {
+        let google_ready = state.cfg.google_configured();
         return Ok(brand_auth(
             false,
             &headers,
             Some(problems.join(" ")),
             name,
             email,
+            google_ready,
         ));
     }
 
@@ -1201,15 +1227,15 @@ async fn purchases_page(
 ) -> Result<Response, AppError> {
     let mut conn = state.pool.acquire().await?;
 
-    let customer_rows: Vec<(i64, String, String)> =
-        sqlx::query_as("SELECT id, name, email FROM customers ORDER BY name")
+    let customer_rows: Vec<(i64, String, String, String)> =
+        sqlx::query_as("SELECT id, name, email, phone FROM customers ORDER BY name")
             .fetch_all(&mut *conn)
             .await?;
     let customers: Vec<OptionItem> = customer_rows
         .into_iter()
-        .map(|(id, name, email)| OptionItem {
+        .map(|(id, name, email, phone)| OptionItem {
             id,
-            label: format!("{name} · {email}"),
+            label: format!("{name} · {}", oauth::customer_contact(&email, &phone)),
         })
         .collect();
 

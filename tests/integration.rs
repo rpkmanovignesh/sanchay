@@ -36,6 +36,14 @@ impl Env {
             winback_cooldown_days: 45,
             winback_max_per_180_days: 2,
             winback_max_per_run: 50,
+            google_client_id: String::new(),
+            google_client_secret: String::new(),
+            public_base_url: String::new(),
+            sms_provider: String::new(),
+            twilio_account_sid: String::new(),
+            twilio_auth_token: String::new(),
+            twilio_from_number: String::new(),
+            dev_otp_code: String::new(),
         };
         Self {
             _dir: dir,
