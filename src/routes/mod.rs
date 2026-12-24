@@ -551,14 +551,17 @@ async fn root(State(state): State<AppState>, headers: HeaderMap) -> Response {
 }
 
 async fn not_found() -> Response {
-    let html = r#"<!doctype html>
+    let html = r##"<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Not found · Sanchay</title><link rel="stylesheet" href="/static/app.css?v=3"></head>
+<meta name="theme-color" content="#F3F5F7">
+<title>Not found · Sanchay</title><link rel="icon" href="/static/favicon.svg?v=5" type="image/svg+xml">
+<link rel="stylesheet" href="/static/app.css?v=4"><link rel="stylesheet" href="/static/theme.css?v=2"></head>
 <body class="plain-page"><main class="plain-card">
-<p class="overline">404</p><h1 class="display">This page isn't on the ledger.</h1>
+<p class="docket"><span class="docket-no">Slip void</span> 404 · no such counter</p>
+<h1 class="display">This page isn't on the ledger.</h1>
 <p class="muted">The link may have moved, or it never existed.</p>
 <p><a class="btn btn-pine" href="/">Back to Sanchay</a></p>
-</main></body></html>"#;
+</main></body></html>"##;
     (StatusCode::NOT_FOUND, Html(html.to_string())).into_response()
 }
 

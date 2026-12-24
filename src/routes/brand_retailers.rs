@@ -1,6 +1,8 @@
 //! Brand desk: retailer channel management — invitations, terms, pause/resume,
 //! attributed sales, earnings and recorded payouts.
 
+#[allow(unused_imports)]
+use crate::filters;
 use askama::Template;
 use axum::extract::{Path, State};
 use axum::http::HeaderMap;

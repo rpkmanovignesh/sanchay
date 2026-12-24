@@ -27,6 +27,14 @@ fn lookup(path: &str) -> Option<(&'static [u8], &'static str)> {
             include_bytes!("../../static/firebase.js"),
             "text/javascript; charset=utf-8",
         ),
+        "fonts/BricolageGrotesque-normal-latin-ext.woff2" => (
+            include_bytes!("../../static/fonts/BricolageGrotesque-normal-latin-ext.woff2"),
+            "font/woff2",
+        ),
+        "fonts/BricolageGrotesque-normal-latin.woff2" => (
+            include_bytes!("../../static/fonts/BricolageGrotesque-normal-latin.woff2"),
+            "font/woff2",
+        ),
         "fonts/Fraunces-italic-latin-ext.woff2" => (
             include_bytes!("../../static/fonts/Fraunces-italic-latin-ext.woff2"),
             "font/woff2",

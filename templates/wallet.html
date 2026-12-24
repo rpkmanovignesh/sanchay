@@ -3,7 +3,7 @@
 {% block content %}
 <section class="m-hero" data-reveal>
   <p class="overline">Hello, {{ first_name }}</p>
-  <h1 class="display-sm">Your <em>wallet</em></h1>
+  <h1 class="display-sm">Your wallet</h1>
   <p class="lede">Every brand keeps its own balance. Spend credits only where you earned them.</p>
 </section>
 
@@ -32,7 +32,6 @@
     {% endif %}
     <a class="btn btn-ghost btn-sm btn-block" href="/shop/{{ c.brand_id }}">
       Spend at {{ c.brand_name }}
-      <svg class="icon" aria-hidden="true"><use href="/static/icons.svg?v=4#i-arrow-right"></use></svg>
     </a>
   </article>
   {% endfor %}

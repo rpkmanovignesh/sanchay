@@ -1,6 +1,8 @@
 //! Manufacturer dashboard: auth, overview, products, reward settings,
 //! purchase logging, and the win-back view.
 
+#[allow(unused_imports)]
+use crate::filters;
 use askama::Template;
 use axum::extract::{Path, State};
 use axum::http::HeaderMap;

@@ -1,5 +1,7 @@
 //! Retailer desk: auth, overview, attributed sale logging, earnings & payouts.
 
+#[allow(unused_imports)]
+use crate::filters;
 use askama::Template;
 use axum::extract::State;
 use axum::http::HeaderMap;

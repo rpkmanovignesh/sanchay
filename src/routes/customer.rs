@@ -1,5 +1,7 @@
 //! Customer mobile web app: auth, wallet (one balance per brand), shop, redeem.
 
+#[allow(unused_imports)]
+use crate::filters;
 use askama::Template;
 use axum::extract::{Path, Query, State};
 use axum::http::header;

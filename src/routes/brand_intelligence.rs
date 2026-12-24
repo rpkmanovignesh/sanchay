@@ -1,5 +1,7 @@
 //! Brand intelligence, customers, billing, audit and CSV export screens.
 
+#[allow(unused_imports)]
+use crate::filters;
 use askama::Template;
 use axum::extract::{Query, State};
 use axum::http::{header, HeaderMap, HeaderValue, StatusCode};

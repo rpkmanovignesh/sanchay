@@ -4,11 +4,11 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="description" content="Sanchay is the brand-locked rewards, win-back and retailer channel platform for manufacturers and the shops that sell their products.">
-  <meta name="theme-color" content="#17132A">
+  <meta name="theme-color" content="#F3F5F7">
   <title>Sanchay · Rewards that know the way back</title>
-  <link rel="icon" type="image/svg+xml" href="/static/favicon.svg?v=4">
+  <link rel="icon" type="image/svg+xml" href="/static/favicon.svg?v=5">
   <link rel="stylesheet" href="/static/app.css?v=4">
-  <link rel="stylesheet" href="/static/theme.css?v=1">
+  <link rel="stylesheet" href="/static/theme.css?v=2">
   <script src="/static/sanchay.js?v=4" defer></script>
   <script type="module" src="/static/firebase.js?v=1"></script>
 </head>
@@ -28,7 +28,7 @@
     </nav>
     <div class="site-nav-actions">
       <a class="site-login-link" href="/login">Customer app</a>
-      <a class="btn btn-ghost btn-sm" href="/retailer/login">Retailer desk</a>
+      <a class="site-desk-link" href="/retailer/login">Retailer desk</a>
       <a class="btn btn-pine btn-sm" href="/brand/login">Brand desk</a>
     </div>
   </div>
@@ -36,179 +36,158 @@
 
 <main id="main">
   <section class="site-wrap site-hero">
-    <div class="site-hero-copy" data-reveal>
-      <p class="eyebrow">Manufacturer-facing programme · Retailer channel · Customer wallet</p>
-      <h1 class="site-title">Rewards that<br><em>know the way back.</em></h1>
+    <div class="site-hero-copy">
+      <p class="docket"><span class="docket-no">Slip 01</span> Manufacturer-facing programme · Retailer channel · Customer wallet</p>
+      <h1 class="site-title">Rewards that know the way back.</h1>
       <p class="site-lede">One platform for a manufacturer to run brand-locked rewards, bring quiet customers back, and turn retail counters into a measured sales channel — with a clear ledger for every rupee.</p>
       <div class="site-actions">
-        <a class="btn btn-pine" href="/brand/register">
-          Open a brand desk
-          <svg class="icon" aria-hidden="true"><use href="/static/icons.svg?v=4#i-arrow-right"></use></svg>
-        </a>
+        <a class="btn btn-pine" href="/brand/register">Open a brand desk</a>
         <a class="btn btn-ghost" href="/retailer/register">Link your shop</a>
-        <a class="site-text-cta" href="/login">Customer app <span aria-hidden="true">→</span></a>
+        <a class="site-text-cta" href="/login">Customer app</a>
       </div>
       <ul class="site-hero-points">
-        <li>
-          <span class="site-point-mark" aria-hidden="true"><svg class="icon"><use href="/static/icons.svg?v=4#i-check"></use></svg></span>
-          Credits locked to the brand that issued them
-        </li>
-        <li>
-          <span class="site-point-mark" aria-hidden="true"><svg class="icon"><use href="/static/icons.svg?v=4#i-check"></use></svg></span>
-          Commissions, bonuses and payouts for retail partners
-        </li>
-        <li>
-          <span class="site-point-mark" aria-hidden="true"><svg class="icon"><use href="/static/icons.svg?v=4#i-check"></use></svg></span>
-          Post-quantum sealed API envelopes as standard
-        </li>
+        <li><span class="site-point-mark" aria-hidden="true">✓</span> Credits locked to the brand that issued them</li>
+        <li><span class="site-point-mark" aria-hidden="true">✓</span> Commissions, bonuses and payouts for retail partners</li>
+        <li><span class="site-point-mark" aria-hidden="true">✓</span> Post-quantum sealed API envelopes as standard</li>
       </ul>
     </div>
 
-    <div class="site-visual" data-reveal>
-      <div class="hero-panel" aria-label="Sanchay living ledger preview">
-        <canvas class="pulse-canvas" data-webgl="constellation" data-tone="pine" data-density="52" aria-hidden="true"></canvas>
-        <div class="pulse-content">
+    <figure class="slip-stack" aria-label="Specimen reward slip from the Sanchay demo desk">
+      <div class="slip-copy" aria-hidden="true"></div>
+      <div class="reward-slip">
+        <div class="slip-perf" aria-hidden="true"></div>
+        <div class="slip-head">
           <div>
-            <div class="hero-panel-top">
-              <span class="hero-kicker">Pulse constellation · live</span>
-              <span class="chip-dark"><svg class="icon" aria-hidden="true"><use href="/static/icons.svg?v=4#i-shield"></use></svg> WebGL ledger</span>
-            </div>
-            <h2 class="hero-panel-title">Every rupee <em>leaves a trace.</em></h2>
+            <span class="slip-org">Sanchay</span>
+            <span class="slip-kind">Customer reward slip</span>
           </div>
-          <div class="hero-panel-mid">
-            <div class="pulse-stats">
-              <div><span>Issued this month</span><strong>₹42,180</strong></div>
-              <div><span>Drifting regulars</span><strong>42</strong></div>
-              <div><span>Model ROC-AUC</span><strong>0.91</strong></div>
-            </div>
-          </div>
+          <div class="slip-no"><span>No.</span><strong>0042</strong></div>
         </div>
+        <div class="slip-meta">
+          <div><span>Party</span><strong>Meera Nair</strong></div>
+          <div><span>Brand</span><strong>Malt &amp; Moss</strong></div>
+          <div><span>Period</span><strong>Nov–Dec 2026</strong></div>
+        </div>
+        <div class="slip-table" role="table" aria-label="Specimen credit entries">
+          <div class="slip-row slip-row-head" role="row"><span role="columnheader">Date</span><span role="columnheader">Particulars</span><span role="columnheader">Amount</span></div>
+          <div class="slip-row" role="row"><span class="mono">01 Nov</span><span>Opening balance</span><span class="num">₹800.00</span></div>
+          <div class="slip-row" role="row"><span class="mono">21 Nov</span><span>Cold Brew Concentrate reward</span><span class="num plus">+₹39.00</span></div>
+          <div class="slip-row" role="row"><span class="mono">03 Dec</span><span>Copper Pour-Over Kettle reward</span><span class="num plus">+₹185.00</span></div>
+          <div class="slip-row" role="row"><span class="mono">13 Dec</span><span>Monsoon Malabar 1kg reward</span><span class="num plus">+₹168.00</span></div>
+          <div class="slip-row" role="row"><span class="mono">23 Dec</span><span>Redeemed at counter</span><span class="num minus">−₹390.00</span></div>
+        </div>
+        <div class="slip-total"><span>Closing balance · locked to Malt &amp; Moss</span><strong>₹802.00</strong></div>
+        <div class="slip-foot"><span>Specimen · demo brand data</span><span>Page 1 of 1</span></div>
+        <span class="stamp" aria-hidden="true">Credited<small>brand-locked</small></span>
       </div>
-      <aside class="float-card" aria-label="Recent ledger entries">
-        <p class="overline">Malt &amp; Moss · live entries</p>
-        <div class="float-total">
-          <strong>₹18,42,500</strong>
-          <small>reward pool running</small>
-        </div>
-        <div class="float-row">
-          <span><strong>Meera Nair</strong> · win-back</span>
-          <span class="credit">+₹75</span>
-        </div>
-        <div class="float-row">
-          <span><strong>Greenleaf Grocers</strong> · retail payout</span>
-          <span class="pill pill-pine">Paid</span>
-        </div>
-        <div class="float-row">
-          <span><strong>Auric Botanicals</strong> · statement</span>
-          <span class="pill pill-marigold">Fees ₹1,845</span>
-        </div>
-      </aside>
-    </div>
+      <figcaption>One reward slip shows every credit and redemption. The customer copy is the pink sheet underneath.</figcaption>
+    </figure>
   </section>
 
-  <section class="site-band site-band-deep" id="platform">
+  <section class="site-band site-band-sheets" id="platform">
     <div class="site-wrap">
-      <div class="site-section-head" data-reveal>
-        <p class="eyebrow">Three desks, one ledger</p>
-        <h2 class="site-h2">Built for every hand <em>in the trade.</em></h2>
-        <p class="site-section-lede">Choose the desk you need. Each one is purpose-built for its job, with the same paper-and-ink clarity across the platform.</p>
-      </div>
+      <header class="band-head">
+        <p class="docket"><span class="docket-no">Slip 02</span> Three desks, one ledger</p>
+        <h2 class="site-h2">One ledger, three hands on it.</h2>
+        <p class="site-section-lede">A brand runs the programme, a shop attributes the sale, a customer holds the credit. Each desk opens only the page that party needs.</p>
+      </header>
 
       <div class="portal-grid">
-        <article class="portal-card portal-card-mfr" data-reveal>
+        <article class="portal-card portal-card-mfr">
           <div class="portal-top">
+            <span class="portal-role">For manufacturers</span>
             <span class="mono mono-lg">MM</span>
-            <span class="pill pill-pine">Manufacturer</span>
           </div>
-          <span class="portal-index">01</span>
           <h3>Brand desk</h3>
           <p>Run the rewards programme for your brand: budgets, products, purchases, win-back, retail partners and an intelligence observatory.</p>
           <ul class="portal-list">
             <li>Percent or fixed reward rules with monthly budgets and caps</li>
             <li>Automatic win-back for quiet customers, with plain-English reasons</li>
-            <li>Retailer invitations, commission terms, earnings and payouts</li>
-            <li>JSON API with API keys and post-quantum sealed transport</li>
+            <li>Retailer terms, commissions, payouts and a sealed JSON API</li>
           </ul>
           <div class="portal-actions">
-            <a class="btn btn-pine" href="/brand/login">Log in to brand desk</a>
-            <a class="text-link" href="/brand/register">Create a brand account →</a>
+            <a class="btn btn-pine" href="/brand/login">Open brand desk</a>
+            <a class="text-link" href="/brand/register">Create a brand account</a>
           </div>
         </article>
 
-        <article class="portal-card portal-card-ret" data-reveal>
+        <article class="portal-card portal-card-ret">
           <div class="portal-top">
+            <span class="portal-role">For retail counters</span>
             <span class="mono mono-lg">GS</span>
-            <span class="pill pill-pine">Retailer</span>
           </div>
-          <span class="portal-index">02</span>
           <h3>Retailer desk</h3>
           <p>For shops that stock and sell partner brands: log attributed sales, watch commissions add up and track payouts.</p>
           <ul class="portal-list">
             <li>One dashboard for every brand that links your shop</li>
             <li>Commission on each sale, percent or fixed per link</li>
-            <li>Monthly volume bonus when counters cross the target</li>
-            <li>Owed vs paid earnings and payout references in one place</li>
+            <li>Monthly volume bonus and owed-versus-paid earnings</li>
           </ul>
           <div class="portal-actions">
-            <a class="btn btn-pine" href="/retailer/login">Log in to retailer desk</a>
-            <a class="text-link" href="/retailer/register">Create a retailer account →</a>
+            <a class="btn btn-pine" href="/retailer/login">Open retailer desk</a>
+            <a class="text-link" href="/retailer/register">Link your shop</a>
           </div>
         </article>
 
-        <article class="portal-card portal-card-cust" data-reveal>
+        <article class="portal-card portal-card-cust">
           <div class="portal-top">
-            <span class="mono mono-lg mono-ink">MN</span>
-            <span class="pill">Customer</span>
+            <span class="portal-role">For customers</span>
+            <span class="mono mono-lg">MN</span>
           </div>
-          <span class="portal-index">03</span>
           <h3>Wallet</h3>
-          <p>A quiet home for rewards across brands on the web, plus a native Android app. Every balance stays separate and honest.</p>
+          <p>A quiet home for rewards across brands on the web and in the native Android app. Every balance stays separate and honest.</p>
           <ul class="portal-list">
             <li>Credits from each brand, never pooled or mixed</li>
             <li>Redeem credits where they were earned</li>
-            <li>Mobile-first web app and native Kotlin app</li>
+            <li>Sign in with email, Google or a mobile number</li>
           </ul>
           <div class="portal-actions">
             <a class="btn btn-pine" href="/login">Open customer app</a>
-            <a class="text-link" href="/register">Create an account →</a>
+            <a class="text-link" href="/register">Create an account</a>
           </div>
         </article>
       </div>
     </div>
   </section>
 
-  <section class="site-band site-band-paper" id="flow">
+  <section class="site-band site-band-flow" id="flow">
     <div class="site-wrap flow-grid">
-      <div class="flow-lead" data-reveal>
-        <p class="eyebrow">Double-entry mechanics</p>
-        <h2 class="site-h2">How a rupee <em>moves through Sanchay.</em></h2>
+      <div class="flow-lead">
+        <p class="docket"><span class="docket-no">Slip 03</span> Double-entry mechanics</p>
+        <h2 class="site-h2">How a rupee moves through Sanchay.</h2>
         <p class="site-section-lede">No points math, no expiry traps. Every credit is a real liability held in trust until redeemed at the brand where it was earned.</p>
       </div>
       <div class="flow-steps">
-        <article class="flow-step" data-reveal>
+        <article class="flow-step">
           <span class="flow-step-num">01</span>
-          <h3>Brand funds the pool</h3>
-          <p>Malt &amp; Moss sets a percent or fixed rule, a monthly budget and a per-customer cap. Rewards stop automatically when the guardrail is reached.</p>
+          <div>
+            <h3>Brand funds the pool</h3>
+            <p>Malt &amp; Moss sets a percent or fixed rule, a monthly budget and a per-customer cap. Rewards stop automatically when the guardrail is reached.</p>
+          </div>
         </article>
-        <article class="flow-step" data-reveal>
+        <article class="flow-step">
           <span class="flow-step-num">02</span>
-          <h3>The counter attributes</h3>
-          <p>A linked retail shop logs the sale against the customer's email. Brand credits and the shop's commission are written in the same step.</p>
+          <div>
+            <h3>The counter attributes</h3>
+            <p>A linked retail shop logs the sale against the customer's email. Brand credits and the shop's commission are written in the same step.</p>
+          </div>
         </article>
-        <article class="flow-step" data-reveal>
+        <article class="flow-step">
           <span class="flow-step-num">03</span>
-          <h3>The observatory watches</h3>
-          <p>Churn propensity, segments, forecasts and anomaly signals run inside the brand's own database. Overdue regulars get a fixed win-back reward.</p>
+          <div>
+            <h3>The observatory watches</h3>
+            <p>Churn propensity, segments, forecasts and anomaly signals run inside the brand's own database. Overdue regulars get a fixed win-back reward.</p>
+          </div>
         </article>
       </div>
     </div>
   </section>
 
-  <section class="site-band site-band-pine" id="manufacturers">
+  <section class="site-band site-band-ink" id="manufacturers">
     <div class="site-wrap site-mfr-grid">
-      <div class="site-mfr-copy" data-reveal>
-        <p class="eyebrow eyebrow-light">Manufacturer-facing programme</p>
-        <h2 class="site-h2 site-h2-light">Built for the people <em>making and owning the brand.</em></h2>
+      <div class="site-mfr-copy">
+        <p class="docket docket-light"><span class="docket-no">Slip 04</span> Manufacturer-facing programme</p>
+        <h2 class="site-h2 site-h2-light">Built for the people making and owning the brand.</h2>
         <p class="site-mfr-lede">The brand desk is your control room. Set the economics once, then let the platform calculate rewards, guard the budget, watch for quiet customers and settle retail commissions without a spreadsheet in sight.</p>
         <ul class="site-mfr-points">
           <li><strong>Know what you owe.</strong> Every reward carries a platform fee entry; monthly fees and remaining budget stay visible at a glance.</li>
@@ -221,36 +200,47 @@
         </div>
       </div>
 
-      <div class="mfr-feature-grid">
-        <div class="mfr-feature" data-reveal>
-          <span class="mfr-feature-icon" aria-hidden="true"><svg class="icon"><use href="/static/icons.svg?v=4#i-settings"></use></svg></span>
-          <h3>Rules &amp; budgets</h3>
-          <p>Percent or fixed rewards, per-customer monthly caps, credit expiry and a hard budget guardrail.</p>
-        </div>
-        <div class="mfr-feature" data-reveal>
-          <span class="mfr-feature-icon" aria-hidden="true"><svg class="icon"><use href="/static/icons.svg?v=4#i-winback"></use></svg></span>
-          <h3>Win-back engine</h3>
-          <p>Overdue customers are flagged with a reason and rewarded automatically when budget allows.</p>
-        </div>
-        <div class="mfr-feature" data-reveal>
-          <span class="mfr-feature-icon" aria-hidden="true"><svg class="icon"><use href="/static/icons.svg?v=4#i-retailers"></use></svg></span>
-          <h3>Retailer channel</h3>
-          <p>Invite by email, set commissions or fixed fees, add a monthly bonus and record payouts.</p>
-        </div>
-        <div class="mfr-feature" data-reveal>
-          <span class="mfr-feature-icon" aria-hidden="true"><svg class="icon"><use href="/static/icons.svg?v=4#i-api"></use></svg></span>
-          <h3>Partner API</h3>
-          <p>Key-based JSON endpoints for manufacturers and retailers, with optional sealed PQC envelopes.</p>
+      <div class="desk-manifest">
+        <div class="manifest-head"><span>Inside the brand desk</span><span>Four tools</span></div>
+        <div class="mfr-feature-grid">
+          <div class="mfr-feature">
+            <span class="mfr-feature-icon" aria-hidden="true"><svg class="icon"><use href="/static/icons.svg?v=4#i-settings"></use></svg></span>
+            <div>
+              <h3>Rules &amp; budgets</h3>
+              <p>Percent or fixed rewards, per-customer monthly caps, credit expiry and a hard budget guardrail.</p>
+            </div>
+          </div>
+          <div class="mfr-feature">
+            <span class="mfr-feature-icon" aria-hidden="true"><svg class="icon"><use href="/static/icons.svg?v=4#i-winback"></use></svg></span>
+            <div>
+              <h3>Win-back engine</h3>
+              <p>Overdue customers are flagged with a reason and rewarded automatically when budget allows.</p>
+            </div>
+          </div>
+          <div class="mfr-feature">
+            <span class="mfr-feature-icon" aria-hidden="true"><svg class="icon"><use href="/static/icons.svg?v=4#i-retailers"></use></svg></span>
+            <div>
+              <h3>Retailer channel</h3>
+              <p>Invite by email, set commissions or fixed fees, add a monthly bonus and record payouts.</p>
+            </div>
+          </div>
+          <div class="mfr-feature">
+            <span class="mfr-feature-icon" aria-hidden="true"><svg class="icon"><use href="/static/icons.svg?v=4#i-api"></use></svg></span>
+            <div>
+              <h3>Partner API</h3>
+              <p>Key-based JSON endpoints for manufacturers and retailers, with optional sealed PQC envelopes.</p>
+            </div>
+          </div>
         </div>
       </div>
     </div>
   </section>
 
-  <section class="site-band site-band-paper" id="retailers">
+  <section class="site-band site-band-retail" id="retailers">
     <div class="site-wrap site-split">
-      <div data-reveal>
-        <p class="eyebrow">Retailer channel</p>
-        <h2 class="site-h2">Your counter is a <em>channel,</em> not a footnote.</h2>
+      <div>
+        <p class="docket"><span class="docket-no">Slip 05</span> Retailer channel</p>
+        <h2 class="site-h2">Your counter is a channel, not a footnote.</h2>
         <p class="site-section-lede">When a brand invites your shop, the terms are on the table: percent or fixed commission, plus an optional monthly volume bonus. Log a sale in seconds and the customer's reward and your earnings are written together.</p>
         <div class="site-mini-steps">
           <div class="site-mini-step">
@@ -263,7 +253,7 @@
           </div>
           <div class="site-mini-step">
             <span>03</span>
-            <div><strong>Track earnings &amp; payouts</strong><p>See owed vs paid, bonus progress and every payout reference in one ledger.</p></div>
+            <div><strong>Track earnings &amp; payouts</strong><p>See owed versus paid, bonus progress and every payout reference in one ledger.</p></div>
           </div>
         </div>
         <div class="site-actions">
@@ -271,11 +261,11 @@
           <a class="btn btn-ghost" href="/retailer/register">Link your shop</a>
         </div>
       </div>
-      <aside class="site-quote-card" data-reveal>
-        <p class="overline">On the retailer ledger</p>
-        <div class="site-quote-row">
+
+      <aside class="site-quote-card" aria-label="Specimen retailer ledger">
+        <div class="quote-slip-head">
           <span class="mono">GS</span>
-          <div><strong>Greenleaf Grocers</strong><span>Bengaluru · linked to 2 brands</span></div>
+          <div><strong>Greenleaf Grocers</strong><span>Bengaluru · specimen ledger</span></div>
         </div>
         <dl class="site-quote-facts">
           <div><dt>Owed</dt><dd>₹18,450</dd></div>
@@ -283,46 +273,53 @@
           <div><dt>Active links</dt><dd>2</dd></div>
         </dl>
         <ul class="site-quote-feed">
-          <li><span class="dot dot-marigold"></span><div><strong>Monthly bonus unlocked</strong><span>Pepper Trail · ₹40,000</span></div></li>
+          <li><span class="dot dot-saffron"></span><div><strong>Monthly bonus unlocked</strong><span>Pepper Trail · ₹40,000</span></div></li>
           <li><span class="dot dot-pine"></span><div><strong>Payout recorded</strong><span>Malt &amp; Moss · ref UTR-4821</span></div></li>
           <li><span class="dot dot-pine"></span><div><strong>Sale attributed</strong><span>Meera Nair · Monsoon Blend</span></div></li>
         </ul>
-        <a class="text-link" href="/retailer/login">Explore the retailer demo →</a>
+        <div class="quote-slip-foot"><span>Specimen · demo shop data</span><a class="text-link" href="/retailer/login">Open the retailer desk</a></div>
+        <span class="stamp stamp-small" aria-hidden="true">Paid<small>₹1,12,000</small></span>
       </aside>
     </div>
   </section>
 
-  <section class="site-band site-band-trust" id="api">
+  <section class="site-band site-band-api" id="api">
     <div class="site-wrap">
-      <div class="site-section-head" data-reveal>
-        <p class="eyebrow">API &amp; security</p>
-        <h2 class="site-h2">A JSON API service for <em>manufacturers and retailers.</em></h2>
+      <header class="band-head">
+        <p class="docket"><span class="docket-no">Slip 06</span> API &amp; security</p>
+        <h2 class="site-h2">A JSON API for manufacturers and retailers.</h2>
         <p class="site-section-lede">Both sides of the marketplace can integrate directly. Keys are shown once, revoked immediately, and every API route also accepts hybrid post-quantum sealed envelopes.</p>
-      </div>
+      </header>
       <div class="trust-grid">
-        <article class="trust-card" data-reveal>
-          <span class="trust-kicker">01 · Partner API</span>
-          <h3>Manufacturer endpoints</h3>
-          <p>Auth, keys, overview, products, purchases, retailers, invitations, terms, status, payouts, intelligence, customers, fees and audit — all scoped to the authenticated brand.</p>
+        <article class="trust-card">
+          <span class="trust-kicker">Manufacturer API</span>
+          <div class="trust-body">
+            <h3>Manufacturer endpoints</h3>
+            <p>Auth, keys, overview, products, purchases, retailers, invitations, terms, status, payouts, intelligence, customers, fees and audit — all scoped to the authenticated brand.</p>
+          </div>
           <code class="trust-code">/api/v1/manufacturer/*</code>
         </article>
-        <article class="trust-card" data-reveal>
-          <span class="trust-kicker">02 · Partner API</span>
-          <h3>Retailer endpoints</h3>
-          <p>Auth, keys, overview, linked brands, attributed sales, earnings and payouts — scoped to the authenticated retailer.</p>
+        <article class="trust-card">
+          <span class="trust-kicker">Retailer API</span>
+          <div class="trust-body">
+            <h3>Retailer endpoints</h3>
+            <p>Auth, keys, overview, linked brands, attributed sales, earnings and payouts — scoped to the authenticated retailer.</p>
+          </div>
           <code class="trust-code">/api/v1/retailer/*</code>
         </article>
-        <article class="trust-card trust-card-pqc" data-reveal>
-          <span class="trust-kicker">03 · Post-quantum</span>
-          <h3>X25519 + ML-KEM-768</h3>
-          <p>Sealed request and response envelopes with XChaCha20-Poly1305. Public key bundle published at <code>/api/v1/security/pqc</code>.</p>
+        <article class="trust-card trust-card-pqc">
+          <span class="trust-kicker">Post-quantum transport</span>
+          <div class="trust-body">
+            <h3>X25519 + ML-KEM-768</h3>
+            <p>Sealed request and response envelopes with XChaCha20-Poly1305. Public key bundle published at <code>/api/v1/security/pqc</code>.</p>
+          </div>
           <code class="trust-code">X-Sanchay-PQC: sealed</code>
         </article>
       </div>
       <div class="site-doc-links">
-        <a class="text-link" href="https://github.com/rpkmanovignesh/sanchay/blob/main/docs/API.md" rel="noopener">Read the API reference →</a>
-        <a class="text-link" href="https://github.com/rpkmanovignesh/sanchay/blob/main/SECURITY.md" rel="noopener">Security controls &amp; deployment checklist →</a>
-        <a class="text-link" href="https://github.com/rpkmanovignesh/sanchay" rel="noopener">Source on GitHub →</a>
+        <a class="text-link" href="https://github.com/rpkmanovignesh/sanchay/blob/main/docs/API.md" rel="noopener">Read the API reference</a>
+        <a class="text-link" href="https://github.com/rpkmanovignesh/sanchay/blob/main/SECURITY.md" rel="noopener">Security controls &amp; deployment checklist</a>
+        <a class="text-link" href="https://github.com/rpkmanovignesh/sanchay" rel="noopener">Source on GitHub</a>
       </div>
     </div>
   </section>

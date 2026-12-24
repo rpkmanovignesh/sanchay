@@ -652,9 +652,12 @@ async fn public_landing_page_and_embedded_static_assets() {
     assert!(html.contains("href=\"/login\""));
     assert!(html.contains("/api/v1/security/pqc"));
     assert!(html.contains("/static/sanchay.js?v=4"));
-    assert!(html.contains("/static/theme.css?v=1"));
+    assert!(html.contains("/static/theme.css?v=2"));
     assert!(html.contains("/static/firebase.js?v=1"));
-    assert!(html.contains("data-webgl=\"constellation\""));
+    assert!(html.contains("class=\"docket\""));
+    assert!(html.contains("class=\"reward-slip\""));
+    assert!(html.contains("class=\"slip-copy\""));
+    assert!(!html.contains("<canvas"));
     assert!(!html.contains("style=\""));
 
     let (status, headers, css) = app
@@ -678,6 +681,9 @@ async fn public_landing_page_and_embedded_static_assets() {
     assert!(theme_css.contains(".auth-stage"));
     assert!(theme_css.contains(".passbook-preview"));
     assert!(theme_css.contains(".oauth-btn"));
+    assert!(theme_css.contains(".reward-slip"));
+    assert!(theme_css.contains("Bricolage Grotesque"));
+    assert!(theme_css.contains("--carbon: #C93227"));
 
     let (status, headers, js) = app
         .send_raw(Method::GET, "/static/sanchay.js", &[], None)
@@ -722,6 +728,19 @@ async fn public_landing_page_and_embedded_static_assets() {
     assert_eq!(status, StatusCode::OK);
     assert_eq!(headers["content-type"], "font/woff2");
     assert!(font.len() > 10_000);
+
+    let (status, headers, display_font) = app
+        .send_raw(
+            Method::GET,
+            "/static/fonts/BricolageGrotesque-normal-latin.woff2",
+            &[],
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(headers["content-type"], "font/woff2");
+    assert_eq!(headers["cache-control"], "public, max-age=3600");
+    assert!(display_font.len() > 10_000);
 
     let (status, headers, _) = app
         .send_raw(Method::GET, "/static/missing.css", &[], None)

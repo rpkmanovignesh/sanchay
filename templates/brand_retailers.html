@@ -53,7 +53,7 @@
         {% for l in links %}
         <div class="retailer-row">
           <div class="retailer-identity">
-            <span class="mono mono-soft" aria-hidden="true">{{ l.display_name|truncate(1) }}</span>
+            <span class="mono mono-soft" aria-hidden="true">{{ l.display_name|initial }}</span>
             <div class="retailer-id-text">
               <a class="row-link" href="/brand/retailers/{{ l.id }}">{{ l.display_name }}</a>
               <span class="sub">{{ l.contact }}</span>
@@ -142,7 +142,6 @@
         <p class="hint">Leave both bonus fields blank for no monthly bonus, or fill both to pay it once a month when attributed sales reach the threshold.</p>
         <button class="btn btn-pine btn-block" type="submit">
           Send invitation
-          <svg class="icon" aria-hidden="true"><use href="/static/icons.svg?v=4#i-arrow-right"></use></svg>
         </button>
       </form>
       <p class="caption mt">Terms are saved on this link and can be edited later from the retailer's page.</p>

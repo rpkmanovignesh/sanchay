@@ -3,39 +3,41 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#17132A">
+  <meta name="theme-color" content="#141A33">
   <title>{% if is_login %}Brand login{% else %}Create a brand account{% endif %} · Sanchay</title>
-  <link rel="icon" type="image/svg+xml" href="/static/favicon.svg?v=4">
+  <link rel="icon" type="image/svg+xml" href="/static/favicon.svg?v=5">
   <link rel="stylesheet" href="/static/app.css?v=4">
-  <link rel="stylesheet" href="/static/theme.css?v=1">
+  <link rel="stylesheet" href="/static/theme.css?v=2">
   <script src="/static/sanchay.js?v=4" defer></script>
   <script type="module" src="/static/firebase.js?v=1"></script>
 </head>
 <body class="auth-body">
 <main class="auth-split">
   <section class="auth-pitch">
-    <canvas class="pulse-canvas" data-webgl="constellation" data-tone="pine" data-density="46" aria-hidden="true"></canvas>
     <a class="wordmark wordmark-light" href="/" aria-label="Sanchay home">
       <svg class="mark" viewBox="0 0 32 32" aria-hidden="true"><circle class="mark-ring" cx="12.5" cy="16" r="9"/><circle class="mark-dot" cx="19.5" cy="16" r="9"/></svg>
       <span class="wordmark-text">Sanchay</span>
     </a>
     <div class="auth-pitch-body">
-      <p class="eyebrow eyebrow-light">Brand desk · manufacturer programme</p>
-      <h1 class="auth-headline">Rewards that<br><em>know the way back.</em></h1>
+      <p class="docket docket-light"><span class="docket-no">Brand desk</span> Manufacturer programme</p>
+      <h1 class="auth-headline">Rewards that know the way back.</h1>
       <p class="auth-sub">Issue credits out of your marketing budget, locked to your brand. Watch the ledger. Win back quiet customers automatically.</p>
     </div>
-    <ul class="auth-points">
-      <li><span>01</span>Brand-locked credits, never shared</li>
-      <li><span>02</span>A ledger entry for every rupee</li>
-      <li><span>03</span>Overdue customers, gently pulled back</li>
-    </ul>
-    <span class="auth-ornament" aria-hidden="true">₹</span>
+    <div class="pitch-slip" aria-label="Specimen brand rules slip">
+      <div class="pitch-slip-head"><span>Malt &amp; Moss</span><span>Rules slip · No. 0042</span></div>
+      <div class="pitch-slip-row"><span>Reward rule</span><strong>10% of price</strong></div>
+      <div class="pitch-slip-row"><span>Monthly budget</span><strong>₹60,000</strong></div>
+      <div class="pitch-slip-row"><span>Per-customer cap</span><strong>₹400</strong></div>
+      <div class="pitch-slip-row"><span>Win-back reward</span><strong>₹75</strong></div>
+      <div class="pitch-slip-row"><span>Credit expiry</span><strong>180 days</strong></div>
+      <div class="pitch-slip-foot"><span>Specimen · demo brand data</span><span class="pitch-stamp">Live</span></div>
+    </div>
   </section>
 
   <section class="auth-panel">
     <div class="auth-card">
       <div class="auth-sheet-top">
-        <p class="overline">{% if is_login %}Welcome back{% else %}New brand{% endif %}</p>
+        <p class="docket">{% if is_login %}<span class="docket-no">Welcome back</span> Brand access{% else %}<span class="docket-no">New brand</span> Brand access{% endif %}</p>
         <span class="auth-badge"><svg class="icon" aria-hidden="true"><use href="/static/icons.svg?v=4#i-shield"></use></svg> Brand desk</span>
       </div>
       <h2 class="display-sm">{% if is_login %}Log in to your desk{% else %}Open your brand desk{% endif %}</h2>
@@ -53,7 +55,6 @@
           <path fill="#EA4335" d="M12 4.76c1.76 0 3.34.6 4.58 1.79l3.44-3.44C17.95 1.19 15.24 0 12 0A12 12 0 0 0 1.28 6.61l4.01 3.1C6.23 6.87 8.88 4.76 12 4.76z"/>
         </svg>
         <span>Continue with Google</span>
-        <span class="oauth-btn-arrow" aria-hidden="true">→</span>
       </a>
       <div class="auth-or" aria-hidden="true"><span>or with work email</span></div>
       {% endif %}
@@ -66,10 +67,7 @@
           <span>Password</span>
           <input class="input" type="password" name="password" required autocomplete="current-password">
         </label>
-        <button class="btn btn-pine btn-block" type="submit">
-          Log in
-          <svg class="icon" aria-hidden="true"><use href="/static/icons.svg?v=4#i-arrow-right"></use></svg>
-        </button>
+        <button class="btn btn-pine btn-block" type="submit">Log in</button>
       </form>
       <p class="auth-switch">New to Sanchay? <a class="text-link" href="/brand/register">Create a brand account</a></p>
       {% else %}
@@ -86,15 +84,12 @@
           <span>Password</span>
           <input class="input" type="password" name="password" placeholder="At least 8 characters" required minlength="8" autocomplete="new-password">
         </label>
-        <button class="btn btn-pine btn-block" type="submit">
-          Create brand account
-          <svg class="icon" aria-hidden="true"><use href="/static/icons.svg?v=4#i-arrow-right"></use></svg>
-        </button>
+        <button class="btn btn-pine btn-block" type="submit">Create brand account</button>
       </form>
       <p class="auth-switch">Already have a desk? <a class="text-link" href="/brand/login">Log in</a></p>
       {% endif %}
     </div>
-    <p class="auth-foot"><a class="text-link" href="/">← Sanchay home</a> · Shopping instead? <a class="text-link" href="/login">Customer app →</a> · <a class="text-link" href="/retailer/login">Retailer desk →</a></p>
+    <p class="auth-foot"><a class="text-link" href="/">Sanchay home</a> · Shopping instead? <a class="text-link" href="/login">Customer app</a> · <a class="text-link" href="/retailer/login">Retailer desk</a></p>
   </section>
 </main>
 </body>
