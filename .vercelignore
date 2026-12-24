@@ -1,0 +1,16 @@
+.git
+.vercel
+.github
+target
+android/.gradle
+android/build
+android/app/build
+.env
+.env.*
+*.db
+*.db-shm
+*.db-wal
+sanchay.db*
+data
+skill.md
+ship-grade.skill
