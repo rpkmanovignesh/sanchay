@@ -5,16 +5,16 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#141A33">
   <title>{% if is_login %}Brand login{% else %}Create a brand account{% endif %} · Sanchay</title>
-  <link rel="icon" type="image/svg+xml" href="/static/favicon.svg?v=5">
-  <link rel="stylesheet" href="/static/app.css?v=4">
-  <link rel="stylesheet" href="/static/theme.css?v=2">
-  <script src="/static/sanchay.js?v=4" defer></script>
+  <link rel="icon" type="image/svg+xml" href="/static/favicon.svg?v=6">
+  <link rel="stylesheet" href="/static/app.css?v=5">
+  <link rel="stylesheet" href="/static/theme.css?v=3">
+  <script src="/static/sanchay.js?v=5" defer></script>
   <script type="module" src="/static/firebase.js?v=1"></script>
 </head>
 <body class="auth-body">
 <main class="auth-split">
   <section class="auth-pitch">
-    <a class="wordmark wordmark-light" href="/" aria-label="Sanchay home">
+    <a class="wordmark wordmark-light" href="{{ home }}" aria-label="Sanchay partner home">
       <svg class="mark" viewBox="0 0 32 32" aria-hidden="true"><circle class="mark-ring" cx="12.5" cy="16" r="9"/><circle class="mark-dot" cx="19.5" cy="16" r="9"/></svg>
       <span class="wordmark-text">Sanchay</span>
     </a>
@@ -89,7 +89,7 @@
       <p class="auth-switch">Already have a desk? <a class="text-link" href="/brand/login">Log in</a></p>
       {% endif %}
     </div>
-    <p class="auth-foot"><a class="text-link" href="/">Sanchay home</a> · Shopping instead? <a class="text-link" href="/login">Customer app</a> · <a class="text-link" href="/retailer/login">Retailer desk</a></p>
+    <p class="auth-foot"><a class="text-link" href="{{ home }}">Sanchay partner home</a> · Shopping instead? <a class="text-link" href="{{ customer_login }}">Customer wallet</a> · <a class="text-link" href="/retailer/login">Retailer desk</a></p>
   </section>
 </main>
 </body>

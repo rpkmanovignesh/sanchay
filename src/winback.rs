@@ -89,7 +89,7 @@ pub async fn run_winback_check(
     model: &dyn ChurnModel,
     now: i64,
 ) -> anyhow::Result<WinbackSummary> {
-    run_check_with(pool, cfg, now, None, None, |_, features| {
+    run_check_with(pool, cfg, now, None, None, None, |_, features| {
         (model.assess(features), None)
     })
     .await
@@ -119,6 +119,40 @@ pub async fn run_winback_check_hybrid(
         pool,
         cfg,
         now,
+        None,
+        Some(&models),
+        Some(&winback_models),
+        |brand_id, features| {
+            let assessment =
+                intelligence::combine_assessment(base, models.get(&brand_id), features);
+            let probability = models.get(&brand_id).map(|m| m.predict(features));
+            (assessment, probability)
+        },
+    )
+    .await
+}
+
+/// Brand-scoped hybrid sweep for API/brand triggers: loads or refreshes only
+/// this brand's models and only touches customer relationships with this brand.
+/// A brand can never issue or clear another brand's win-back decisions.
+pub async fn run_winback_check_hybrid_for_brand(
+    pool: &SqlitePool,
+    cfg: &Config,
+    base: &dyn ChurnModel,
+    brand_id: i64,
+    now: i64,
+) -> anyhow::Result<WinbackSummary> {
+    let artifact = intelligence::ensure_model(pool, brand_id, now).await?;
+    let winback = intelligence::ensure_winback_model(pool, brand_id, now).await?;
+    let mut models: HashMap<i64, ChurnArtifact> = HashMap::new();
+    models.insert(brand_id, artifact);
+    let mut winback_models: HashMap<i64, WinbackArtifact> = HashMap::new();
+    winback_models.insert(brand_id, winback);
+    run_check_with(
+        pool,
+        cfg,
+        now,
+        Some(brand_id),
         Some(&models),
         Some(&winback_models),
         |brand_id, features| {
@@ -135,6 +169,7 @@ async fn run_check_with<F>(
     pool: &SqlitePool,
     cfg: &Config,
     now: i64,
+    brand_filter: Option<i64>,
     churn_models: Option<&HashMap<i64, ChurnArtifact>>,
     winback_models: Option<&HashMap<i64, WinbackArtifact>>,
     assess: F,
@@ -142,12 +177,26 @@ async fn run_check_with<F>(
 where
     F: Fn(i64, &Features) -> (Assessment, Option<f64>),
 {
-    let rows: Vec<(i64, i64, i64, i64)> = sqlx::query_as(
-        "SELECT customer_id, brand_id, purchased_at, amount_paise
-         FROM purchases ORDER BY customer_id, brand_id, purchased_at, id",
-    )
-    .fetch_all(pool)
-    .await?;
+    let rows: Vec<(i64, i64, i64, i64)> = match brand_filter {
+        Some(brand_id) => {
+            sqlx::query_as(
+                "SELECT customer_id, brand_id, purchased_at, amount_paise
+                 FROM purchases WHERE brand_id = ?
+                 ORDER BY customer_id, brand_id, purchased_at, id",
+            )
+            .bind(brand_id)
+            .fetch_all(pool)
+            .await?
+        }
+        None => {
+            sqlx::query_as(
+                "SELECT customer_id, brand_id, purchased_at, amount_paise
+                 FROM purchases ORDER BY customer_id, brand_id, purchased_at, id",
+            )
+            .fetch_all(pool)
+            .await?
+        }
+    };
 
     let mut grouped: HashMap<(i64, i64), Vec<(i64, i64)>> = HashMap::new();
     for (customer_id, brand_id, at, amount) in rows {

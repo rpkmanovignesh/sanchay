@@ -31,7 +31,7 @@
       </div>
       <span class="pill {% if policy_fallback %}pill-marigold{% else %}pill-pine{% endif %}">v{{ policy_version }}</span>
     </div>
-    <p class="caption">{{ policy_algorithm }} · trained {{ policy_trained_at }} · {{ policy_observed }} outcome{% if policy_observed != 1 %}s{% endif %} observed ({{ policy_reactivated }} reactivated, {{ policy_success }}) · uplift {{ policy_uplift }} · reward elasticity {{ policy_elasticity }}.</p>
+<p class="caption">{{ policy_algorithm }} · trained {{ policy_trained_at }} · {% if policy_fallback %}only {{ policy_observed }} outcome{% if policy_observed != 1 %}s{% endif %} observed so far, too few for an empirical rate, so it uses a conservative 35% reactivation prior{% else %}{{ policy_observed }} outcome{% if policy_observed != 1 %}s{% endif %} observed ({{ policy_reactivated }} reactivated, {{ policy_success }} reactivated){% endif %} · {% if policy_fallback %}prior uplift {{ policy_uplift }}{% else %}uplift {{ policy_uplift }}{% endif %} · reward elasticity {{ policy_elasticity }}.</p>
     <dl class="metric-grid">
       <div><dt>Eligible now</dt><dd>{{ eligible_count }}</dd></div>
       <div><dt>In cooldown</dt><dd>{{ suppressed_cooldown }}</dd></div>
@@ -107,6 +107,9 @@
       </li>
       {% endfor %}
     </ul>
+    {% if has_more_flags %}
+    <p class="hint mt">Showing the top {{ flags_shown }} of {{ flags_total }} flagged customers by risk score. <a class="text-link" href="/brand/customers">See all customers &rarr;</a></p>
+    {% endif %}
     {% else %}
     <p class="empty">No one is overdue right now. Customers are checked daily — or press “Run check now” after new purchases land.</p>
     {% endif %}

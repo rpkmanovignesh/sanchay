@@ -8,7 +8,7 @@ It also runs a **retailer channel**: invite retail shops by email on per-link co
 
 Customers get one quiet place to see balances across brands, mobile web and native Android — each brand's credits separate, never pooled, only spendable where they were earned.
 
-- **Backend:** Rust (Axum 0.8), SQLite (SQLite only — no external database server), server-rendered Askama templates, self-hosted Fraunces + Instrument Sans, light theme only.
+- **Backend:** Rust (Axum 0.8), SQLite (SQLite only — no external database server), server-rendered Askama templates, self-hosted Bricolage Grotesque + Instrument Sans, light theme only.
 - **Brand desk:** professional desktop web dashboard (overview, purchases, products, win-back, customers, intelligence, platform fees, audit trail, settings, retailers, CSV exports).
 - **Retailer desk:** desktop web dashboard for linked shops (overview, attributed sales, earnings, payouts).
 - **Customer app:** mobile-first web app plus a native Kotlin / Jetpack Compose Android app.
@@ -25,10 +25,27 @@ Requirements: Rust stable (edition 2021). Nothing else — SQLite is embedded.
 
 ```bash
 ./scripts/setup.sh     # copies .env.example to .env if missing, prints next steps
-cargo run              # http://localhost:8080 (public landing page with portals)
+cargo run              # http://localhost:8080 (consumer site at /, partner site at /partners)
 ```
 
 On first run the empty SQLite file is created, migrations run, and demo data is seeded automatically (`SEED_ON_EMPTY=true`).
+
+### Two-site split (consumer wallet · partner desk)
+
+Sanchay is built as two front doors on one ledger:
+
+- **Consumer site** — landing, customer register/login (email, Google when configured, mobile OTP when configured), wallet, Explore and redeem.
+- **Partner site** — landing, brand and retailer login/register, desks, and the manufacturer/retailer JSON APIs.
+
+`SANCHAY_SITE` chooses the deployment shape:
+
+| `SANCHAY_SITE` | What the process serves |
+| --- | --- |
+| `all` (default) | Both sites on one host: consumer landing at `/`, partner landing at `/partners`; brand/retailer routes at `/brand/*`, `/retailer/*`; consumer routes at `/login`, `/wallet`, `/shop/*`. |
+| `consumer` | Only the consumer site. Partner paths (`/brand*`, `/retailer*`, `/partners`, `/manufacturers`, `/retailers`, `/api/v1/manufacturer*`, `/api/v1/retailer*`) are hidden: browser GET/HEAD requests redirect to `PARTNER_SITE_URL` when set (otherwise 404), API calls return 404 JSON. |
+| `partners` | Only the partner site. Consumer paths (`/login`, `/register`, `/wallet`, `/shop*`, `/account*`, `/logout`, `/auth/phone*`, customer `/api/v1/*`) are hidden the same way using `CONSUMER_SITE_URL`. |
+
+Set `CONSUMER_SITE_URL` and `PARTNER_SITE_URL` (public origins, no trailing slash) so cross-site links and redirects point at the other deployment. `/go/consumer` and `/go/partners` redirect to those origins. Brand/retailer sessions use the separate `sanchay_partner_session` cookie; customers keep `sanchay_session`, so both can coexist on one host in `all` mode. Separate deployments must share one database (SQLite on a shared persistent volume) because accounts, sessions and credits live there. `/healthz`, `/readyz`, `/static/*`, `/auth/google/*` and `/api/v1/security/pqc` stay reachable on both sites.
 
 ### Sign-in options (Google · Email · Mobile)
 
@@ -85,7 +102,7 @@ src/
   main.rs        entry point, daily scheduler (hybrid win-back + model refresh + expiry), PQC key init
   lib.rs         AppState (DB pool, config, rate limiter, PQC key)
   routes/
-    mod.rs       security headers, CSRF guard, HTTPS redirect, rate limit, extractors
+    mod.rs       security headers, CSRF guard, HTTPS redirect, rate limit, site guard, extractors
     brand.rs     brand dashboard (overview, purchases, products, settings, keys)
     brand_intelligence.rs  intelligence, customers & adjustments, fees, audit, CSV exports
     brand_retailers.rs  brand retailer programme screens
@@ -110,8 +127,8 @@ src/
   money.rs       paise <-> rupee parsing/formatting (Indian grouping)
   timeutil.rs    unix-second date helpers
 migrations/      SQLite schema (0001_init, 0002_retailers, 0003_security, 0004_intelligence_audit)
-templates/       Askama templates — landing page, brand desk, retailer desk, mobile web
-static/          Marigold Ledger CSS, icons sprite, WebGL pulse script, self-hosted fonts, SVG mark/favicon
+templates/       Askama templates — consumer landing, partner landing, brand desk, retailer desk, mobile web
+static/          Counter Slip CSS, icons sprite, small progressive-enhancement script, self-hosted fonts, SVG mark/favicon
 docs/API.md      manufacturer, retailer, customer and PQC API reference
 SECURITY.md      security controls, PQC protocol and production checklist
 tests/           integration tests against real temporary SQLite DBs
@@ -226,19 +243,19 @@ The median is used so one unusual gap (a bulk shop, a holiday) does not distort 
 
 **Stage 2 — the learned layer (`src/intelligence.rs`):** in addition to the rule seam (`ChurnModel` trait), every brand gets a persisted machine-learning pipeline in pure Rust:
 
-- **Churn propensity:** an L2-regularised logistic regression trained on historical snapshots built from `purchases` (recency pressure, frequency, spend trend, basket size, rhythm irregularity), with a time-ordered holdout, F1-tuned decision threshold and per-feature contributions. Models are versioned in `ml_models` with metrics (AUC, accuracy, precision, recall, F1) and reloaded on demand; cold starts train synchronously and fall back to a rule prior when history is too thin.
-- **Hybrid win-back:** `winback::run_winback_check_hybrid` combines the gap-rule floor with the learned probability so rising-risk customers can be flagged before the fixed margin is crossed, then applies the win-back decision engine.
-- **Sales response + budget autopilot (`budget_response_v1`):** a ridge autoregression over weekly sales history with a time-ordered holdout forecasts the next 30 and 90 days. A learned reward-response simulation turns that forecast into concrete monthly budget, per-customer cap and fixed win-back recommendations, classifies the current budget as low/high/balanced/unset, projects reward spend, sales lift, net win-back value, platform fee income and ROAS, explains its reasons and can be applied in one click (persisting the current month's budget/cap and the brand's win-back reward, with an audit entry).
-- **Win-back reactivation model (`winback_reactivation_v1`):** empirical-Bayes reactivation odds are learned from observed win-back outcomes (shrunk toward a conservative prior while history is thin), then converted to expected sales lift and net value after reward cost. Candidates are scored with churn probability, expected return chance, CLV and strict cooldown/frequency guards so rewards remain occasional.
+- **Churn propensity:** an L2-regularised logistic regression trained on historical snapshots built from `purchases` (recency pressure, frequency, spend trend, basket size, rhythm irregularity), with a time-ordered holdout, F1-tuned decision threshold and per-feature contributions. Models are versioned in `ml_models` with metrics (AUC, accuracy, precision, recall, F1) and reloaded on demand; cold starts train synchronously and fall back to a rule prior (`fallback: true`, `heuristic_fallback_v1`) when history is too thin.
+- **Hybrid win-back:** `winback::run_winback_check_hybrid_for_brand` combines the gap-rule floor with the learned probability so rising-risk customers can be flagged before the fixed margin is crossed, then applies the brand-scoped win-back decision engine.
+- **Sales response + budget autopilot (`budget_response_v1`):** a ridge autoregression over weekly sales history with lagged reward-spend regressors and a time-ordered holdout forecasts the next 30 and 90 days. It reports how error was measured (`evaluation: time_ordered_holdout` / `in_sample` / `none`), whether it is a fallback (`fallback`), and a learned/shrunk reward elasticity (`reward_elasticity`, `reward_elasticity_learned`). A reward-response simulation turns that forecast into concrete monthly budget, per-customer cap and fixed win-back recommendations, classifies the current budget as low/high/balanced/unset, projects reward spend, sales lift, net win-back value, platform fee income and ROAS, explains its reasons and can be applied in one click (persisting the current month's budget/cap and the brand's win-back reward, with an audit entry).
+- **Win-back reactivation model (artifact kind `winback_reactivation_v1`):** empirical-Bayes reactivation odds are learned from observed win-back outcomes; with fewer than 5 observed outcomes it reports `algorithm: empirical_bayes_prior_v1`, `fallback: true`, and a conservative 35% reactivation prior / 1.35× uplift prior rather than presenting a noisy empirical rate as learned truth. Once enough outcomes exist it reports `empirical_bayes_uplift_v1`. Expected sales lift and net value after reward cost drive scoring; churn probability, expected return chance, CLV and strict cooldown/frequency guards keep rewards occasional. Reward elasticity carries the learned/shrunk flag from the sales-response model (`reward_elasticity_learned`).
 - **Product demand + frequency:** per-customer learned buying rhythm, expected orders/month, 90-day order and spend forecast, favourite-product share; per-product 30/90-day units, unique and repeat buyers, average orders per buyer, purchase frequency per month, revenue share, growth, top buyers and a ridge-trend 30-day unit/revenue forecast.
 - **Segmentation:** k-means over normalised RFM (recency, frequency, monetary) values with deterministic initialisation and plain-language segment names.
 - **Forecasting:** next-purchase timing and customer lifetime value per customer; brand budget run-rate with trailing 7-day average and linear-regression month-end projection.
 - **Product affinity:** association rules (support, confidence, lift) between products bought in the same basket window.
 - **Anomaly detection:** median-based order-value outliers, purchase bursts and retailer sales spikes.
 
-All model artifacts are versioned per brand in `ml_models` (latest 30 versions per kind): `churn_logistic_v1`, `budget_response_v1` and `winback_reactivation_v1`.
+All model artifacts are versioned per brand in `ml_models` (latest 30 versions per kind): `churn_logistic_v1`, `budget_response_v1` and `winback_reactivation_v1`. Models are retrained automatically when older than 24 hours (`MODEL_MAX_AGE_SECS`, a code constant), on first use when absent, or on demand via **Retrain model**. Dashboard and API payloads carry explicit `fallback` / `evaluation` / learned-vs-prior fields so a thin-data deployment shows an honest prior instead of a fake learned metric; persistence uses transactional inserts so a failed retrain cannot leave a partial artifact.
 
-The integration tests cover model training/persistence/versioning for all three model kinds, learned churn discrimination, hybrid win-back flagging, win-back cooldown/frequency/value gating, sales-response forecasting, product demand/frequency, low/high budget classification and plan application, manual adjustments and the rule-model swap seam.
+The integration tests cover model training/persistence/versioning for all three model kinds, learned churn discrimination, hybrid win-back flagging, tenant isolation and brand-scoped win-back, win-back cooldown/frequency/value gating, sales-response forecasting, freshness retraining with honest metrics, product demand/frequency, low/high budget classification and plan application, manual adjustments and the rule-model swap seam.
 
 ---
 
@@ -327,6 +344,7 @@ Production notes:
 - The Docker image sets `PQC_KEY_FILE=/data/pqc.key`, so the hybrid post-quantum key is generated once on the volume (mode `0600`) and survives restarts. For multi-replica/serverless deployments set a stable 96-byte hex `SANCHAY_PQC_SECRET_KEY` in your secret manager instead.
 - Set `SEED_ON_EMPTY=false` for a clean production database.
 - Configure `PLATFORM_FEE_BPS` and `CHURN_MARGIN_PCT` as needed.
+- For separate consumer and partner deployments, set `SANCHAY_SITE=consumer` on the wallet site and `SANCHAY_SITE=partners` on the partner site, set `CONSUMER_SITE_URL` / `PARTNER_SITE_URL` to their public origins, and point both containers at the same persistent SQLite volume (or migrate to a shared database) plus the same `SANCHAY_PQC_SECRET_KEY`. With the current per-container SQLite setup, two separate serverless deployments would hold divergent data and sessions.
 - Review [`SECURITY.md`](SECURITY.md) for the full deployment checklist and the honest limits of any web security guarantee.
 
 ### Firebase Analytics
@@ -353,6 +371,9 @@ The web surfaces (landing page, brand desk, retailer desk and customer web app) 
 | `SESSION_DAYS` | `30` | Login session lifetime |
 | `COOKIE_SECURE` | `false` | Add `Secure` to cookies and enable HSTS/HTTPS redirect assumptions |
 | `FORCE_HTTPS` | `false` | Redirect plaintext requests (`X-Forwarded-Proto: http`) to HTTPS |
+| `SANCHAY_SITE` | `all` | Site split: `all` (both sites, partner landing at `/partners`), `consumer` (wallet/shop only) or `partners` (brand + retailer desks only) |
+| `CONSUMER_SITE_URL` | unset | Public origin of the consumer site for cross-site links/redirects when split (no trailing slash) |
+| `PARTNER_SITE_URL` | unset | Public origin of the partner site for cross-site links/redirects when split (no trailing slash) |
 | `SANCHAY_PQC_SECRET_KEY` | unset (ephemeral) | 96-byte hybrid PQC secret key as 192 hex chars for stable sealed-envelope decryption |
 | `PQC_KEY_FILE` | unset | Persist an auto-generated PQC key to this `0600` file instead of env; Docker uses `/data/pqc.key` |
 | `SEED_ON_EMPTY` | `true` | Seed demo data when the database has no brands |
@@ -389,4 +410,4 @@ The production feature set is complete for the locked platform scope; these boun
 - No email/SMS delivery: brand notices appear on the brand desk inbox. Password changes are available for brands, retailers and customers, but email-based password recovery requires an email provider.
 - Access control is single-user per brand account (no team roles).
 - Android ships as a debug APK built in CI, not a signed Play Store release.
-- On serverless hosts with an ephemeral filesystem (such as the current Vercel demo), SQLite is not durable across instances — use the Docker image with a persistent `/data` volume or attach persistent storage for production data.
+- On serverless hosts with an ephemeral filesystem (such as the current Vercel demo), SQLite is not durable across instances — use the Docker image with a persistent `/data` volume or attach persistent storage for production data. Because the two sites share one database, a genuinely split deployment also needs shared persistent storage; two isolated serverless deployments would diverge.

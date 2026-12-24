@@ -23,6 +23,7 @@ use serde_json::json;
 use tower_http::timeout::TimeoutLayer;
 
 use crate::auth;
+use crate::config::{Config, Site};
 use crate::cookies;
 use crate::models::{Brand, Customer, Retailer};
 use crate::AppState;
@@ -50,8 +51,10 @@ impl IntoResponse for AppError {
     }
 }
 
-/// Token from `Authorization: Bearer ...` (mobile/API clients) or the session cookie (web).
-pub fn request_token(headers: &HeaderMap) -> Option<String> {
+/// Token from `Authorization: Bearer ...` (mobile/API clients) or the session
+/// cookie (web). `prefer_partner` chooses which cookie wins when a browser
+/// holds both a consumer and a partner session on the shared-host mode.
+pub fn request_token_for(headers: &HeaderMap, prefer_partner: bool) -> Option<String> {
     if let Some(value) = headers.get(AUTHORIZATION).and_then(|v| v.to_str().ok()) {
         if let Some(token) = value.strip_prefix("Bearer ") {
             let token = token.trim();
@@ -60,7 +63,21 @@ pub fn request_token(headers: &HeaderMap) -> Option<String> {
             }
         }
     }
-    cookies::get_cookie(headers, cookies::SESSION_COOKIE)
+    let names = if prefer_partner {
+        [cookies::PARTNER_SESSION_COOKIE, cookies::SESSION_COOKIE]
+    } else {
+        [cookies::SESSION_COOKIE, cookies::PARTNER_SESSION_COOKIE]
+    };
+    for name in names {
+        if let Some(token) = cookies::get_cookie(headers, name) {
+            return Some(token);
+        }
+    }
+    None
+}
+
+pub fn request_token(headers: &HeaderMap) -> Option<String> {
+    request_token_for(headers, false)
 }
 
 /// Explicit bearer token only (used by API clients so cookies never
@@ -89,7 +106,7 @@ impl FromRequestParts<AppState> for BrandUser {
         parts: &mut Parts,
         state: &AppState,
     ) -> Result<Self, Self::Rejection> {
-        let Some(token) = request_token(&parts.headers) else {
+        let Some(token) = request_token_for(&parts.headers, true) else {
             return Err(Redirect::to("/brand/login").into_response());
         };
         let Some((kind, id)) = auth::resolve_session(&state.pool, &token).await else {
@@ -115,7 +132,7 @@ impl FromRequestParts<AppState> for CustomerUser {
         parts: &mut Parts,
         state: &AppState,
     ) -> Result<Self, Self::Rejection> {
-        let Some(token) = request_token(&parts.headers) else {
+        let Some(token) = request_token_for(&parts.headers, false) else {
             return Err(Redirect::to("/login").into_response());
         };
         let Some((kind, id)) = auth::resolve_session(&state.pool, &token).await else {
@@ -141,7 +158,7 @@ impl FromRequestParts<AppState> for RetailerUser {
         parts: &mut Parts,
         state: &AppState,
     ) -> Result<Self, Self::Rejection> {
-        let Some(token) = request_token(&parts.headers) else {
+        let Some(token) = request_token_for(&parts.headers, true) else {
             return Err(Redirect::to("/retailer/login").into_response());
         };
         let Some((kind, id)) = auth::resolve_session(&state.pool, &token).await else {
@@ -524,38 +541,219 @@ async fn ready(State(state): State<AppState>) -> Response {
         .into_response()
 }
 
-async fn manufacturers_entry() -> Redirect {
-    Redirect::to("/#manufacturers")
+async fn manufacturers_entry(State(state): State<AppState>) -> Redirect {
+    let target = if !state.cfg.partner_site_url.is_empty() {
+        format!("{}/#manufacturers", state.cfg.partner_site_url)
+    } else if state.cfg.site == Site::Partners {
+        "/#manufacturers".to_string()
+    } else {
+        "/partners#manufacturers".to_string()
+    };
+    Redirect::to(&target)
 }
 
-async fn retailers_entry() -> Redirect {
-    Redirect::to("/#retailers")
+async fn retailers_entry(State(state): State<AppState>) -> Redirect {
+    let target = if !state.cfg.partner_site_url.is_empty() {
+        format!("{}/#retailers", state.cfg.partner_site_url)
+    } else if state.cfg.site == Site::Partners {
+        "/#retailers".to_string()
+    } else {
+        "/partners#retailers".to_string()
+    };
+    Redirect::to(&target)
+}
+
+#[derive(Template)]
+#[template(path = "partners_landing.html")]
+struct PartnersLandingPage {
+    home: String,
+    customer_login: String,
+    customer_register: String,
 }
 
 #[derive(Template)]
 #[template(path = "landing.html")]
-struct LandingPage;
+struct ConsumerLandingPage {
+    customer_home: String,
+    customer_login: String,
+    customer_register: String,
+    partner_home: String,
+    partner_brand_login: String,
+    partner_retailer_login: String,
+}
+
+fn partners_landing(cfg: &Config) -> PartnersLandingPage {
+    PartnersLandingPage {
+        home: cfg.partner_home(),
+        customer_login: cfg.consumer_link("/login"),
+        customer_register: cfg.consumer_link("/register"),
+    }
+}
+
+fn consumer_landing(cfg: &Config) -> ConsumerLandingPage {
+    ConsumerLandingPage {
+        customer_home: cfg.consumer_home(),
+        customer_login: cfg.consumer_link("/login"),
+        customer_register: cfg.consumer_link("/register"),
+        partner_home: cfg.partner_home(),
+        partner_brand_login: cfg.partner_link("/brand/login"),
+        partner_retailer_login: cfg.partner_link("/retailer/login"),
+    }
+}
+
+fn desk_redirect_for(kind: &str, partner_only: bool) -> Option<&'static str> {
+    match kind {
+        "brand" => Some("/brand"),
+        "retailer" => Some("/retailer"),
+        "customer" if !partner_only => Some("/wallet"),
+        _ => None,
+    }
+}
 
 async fn root(State(state): State<AppState>, headers: HeaderMap) -> Response {
-    if let Some(token) = request_token(&headers) {
+    let partner_only = state.cfg.site == Site::Partners;
+    if let Some(token) = request_token_for(&headers, partner_only) {
         if let Some((kind, _)) = auth::resolve_session(&state.pool, &token).await {
-            let target = match kind.as_str() {
-                "brand" => "/brand",
-                "retailer" => "/retailer",
-                _ => "/wallet",
-            };
-            return Redirect::to(target).into_response();
+            if let Some(target) = desk_redirect_for(&kind, partner_only) {
+                return Redirect::to(target).into_response();
+            }
         }
     }
-    cookies::render(&headers, LandingPage)
+    if partner_only {
+        cookies::render(&headers, partners_landing(&state.cfg))
+    } else {
+        cookies::render(&headers, consumer_landing(&state.cfg))
+    }
+}
+
+async fn partners_page(State(state): State<AppState>, headers: HeaderMap) -> Response {
+    match state.cfg.site {
+        Site::Partners => Redirect::to("/").into_response(),
+        Site::Consumer => {
+            if state.cfg.partner_site_url.is_empty() {
+                not_found().await
+            } else {
+                Redirect::temporary(&state.cfg.partner_home()).into_response()
+            }
+        }
+        Site::All => {
+            if let Some(token) = request_token_for(&headers, true) {
+                if let Some((kind, _)) = auth::resolve_session(&state.pool, &token).await {
+                    if let Some(target) = desk_redirect_for(&kind, true) {
+                        return Redirect::to(target).into_response();
+                    }
+                }
+            }
+            cookies::render(&headers, partners_landing(&state.cfg))
+        }
+    }
+}
+
+async fn go_consumer(State(state): State<AppState>) -> Response {
+    if state.cfg.site == Site::Partners && state.cfg.consumer_site_url.is_empty() {
+        return not_found().await;
+    }
+    Redirect::temporary(&state.cfg.consumer_home()).into_response()
+}
+
+async fn go_partners(State(state): State<AppState>) -> Response {
+    if state.cfg.site == Site::Consumer && state.cfg.partner_site_url.is_empty() {
+        return not_found().await;
+    }
+    Redirect::temporary(&state.cfg.partner_home()).into_response()
+}
+
+fn under(path: &str, prefix: &str) -> bool {
+    path == prefix
+        || path
+            .strip_prefix(prefix)
+            .is_some_and(|rest| rest.starts_with('/'))
+}
+
+fn is_partner_path(path: &str) -> bool {
+    path == "/partners"
+        || path == "/manufacturers"
+        || path == "/retailers"
+        || under(path, "/brand")
+        || under(path, "/retailer")
+        || under(path, "/api/v1/manufacturer")
+        || under(path, "/api/v1/retailer")
+}
+
+fn is_consumer_path(path: &str) -> bool {
+    matches!(
+        path,
+        "/login"
+            | "/register"
+            | "/wallet"
+            | "/logout"
+            | "/api/v1/auth"
+            | "/api/v1/wallet"
+            | "/api/v1/redeem"
+            | "/api/v1/purchases"
+    ) || under(path, "/login")
+        || under(path, "/register")
+        || under(path, "/shop")
+        || under(path, "/account")
+        || under(path, "/auth/phone")
+        || under(path, "/api/v1/auth")
+        || under(path, "/api/v1/wallet")
+        || under(path, "/api/v1/brands")
+        || under(path, "/api/v1/redeem")
+        || under(path, "/api/v1/purchases")
+}
+
+/// Enforces the two-site split when SANCHAY_SITE is `consumer` or `partners`.
+/// In `all` mode both surfaces coexist and this is a pass-through. On a split
+/// deployment a browser GET to the other site's path redirects to the
+/// configured URL when present; API paths and unconfigured links return 404.
+async fn site_guard(State(state): State<AppState>, req: Request, next: Next) -> Response {
+    let path = req.uri().path().to_string();
+    let wrong_site = match state.cfg.site {
+        Site::All => false,
+        Site::Consumer => is_partner_path(&path),
+        Site::Partners => is_consumer_path(&path),
+    };
+    if !wrong_site {
+        return next.run(req).await;
+    }
+    let is_api = path.starts_with("/api/");
+    if is_api {
+        return json_error(
+            StatusCode::NOT_FOUND,
+            "not_found",
+            "This route is served by the other Sanchay site",
+        );
+    }
+    let method = req.method().clone();
+    if method == Method::GET || method == Method::HEAD {
+        let target_base = match state.cfg.site {
+            Site::Consumer => state.cfg.partner_site_url.clone(),
+            Site::Partners => state.cfg.consumer_site_url.clone(),
+            Site::All => String::new(),
+        };
+        if !target_base.is_empty() {
+            let path_and_query = req
+                .uri()
+                .path_and_query()
+                .map(|pq| pq.as_str())
+                .unwrap_or("/");
+            let destination = match (state.cfg.site, path.as_str()) {
+                (Site::Consumer, "/partners") => state.cfg.partner_home(),
+                _ => format!("{}{}", target_base.trim_end_matches('/'), path_and_query),
+            };
+            return Redirect::temporary(&destination).into_response();
+        }
+    }
+    not_found().await
 }
 
 async fn not_found() -> Response {
     let html = r##"<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="theme-color" content="#F3F5F7">
-<title>Not found · Sanchay</title><link rel="icon" href="/static/favicon.svg?v=5" type="image/svg+xml">
-<link rel="stylesheet" href="/static/app.css?v=4"><link rel="stylesheet" href="/static/theme.css?v=2"></head>
+<title>Not found · Sanchay</title><link rel="icon" href="/static/favicon.svg?v=6" type="image/svg+xml">
+<link rel="stylesheet" href="/static/app.css?v=5"><link rel="stylesheet" href="/static/theme.css?v=3"></head>
 <body class="plain-page"><main class="plain-card">
 <p class="docket"><span class="docket-no">Slip void</span> 404 · no such counter</p>
 <h1 class="display">This page isn't on the ledger.</h1>
@@ -569,6 +767,7 @@ pub fn app(state: AppState) -> Router {
     let security_state = state.clone();
     let rate_state = state.clone();
     let https_state = state.clone();
+    let site_state = state.clone();
     Router::new()
         .merge(brand::router())
         .merge(brand_intelligence::router())
@@ -580,9 +779,13 @@ pub fn app(state: AppState) -> Router {
         .route("/healthz", get(health))
         .route("/readyz", get(ready))
         .route("/", get(root))
+        .route("/partners", get(partners_page))
+        .route("/go/consumer", get(go_consumer))
+        .route("/go/partners", get(go_partners))
         .route("/manufacturers", get(manufacturers_entry))
         .route("/retailers", get(retailers_entry))
         .route("/static/{*path}", get(static_assets::asset))
+        .layer(axum::middleware::from_fn_with_state(site_state, site_guard))
         .layer(axum::middleware::from_fn(origin_guard))
         .layer(axum::middleware::from_fn_with_state(rate_state, rate_limit))
         .layer(axum::middleware::from_fn_with_state(

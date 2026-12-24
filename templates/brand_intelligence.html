@@ -37,7 +37,8 @@
         <h2 class="pulse-title">A quiet customer is <em>still a signal.</em></h2>
       </div>
       <div class="chip-row">
-        <span class="chip-dark"><svg class="icon" aria-hidden="true"><use href="/static/icons.svg?v=4#i-shield"></use></svg> L2 logistic regression</span>
+        <span class="chip-dark"><svg class="icon" aria-hidden="true"><use href="/static/icons.svg?v=4#i-shield"></use></svg>
+          {% if model_fallback %}Heuristic fallback prior{% else %}L2 logistic regression{% endif %}</span>
       </div>
     </div>
     <div class="pulse-stats">
@@ -54,12 +55,15 @@
   <article class="card model-card" data-reveal>
     <div class="card-head">
       <div>
-        <p class="overline">Learned model</p>
+        <p class="overline">{% if model_fallback %}Fallback model{% else %}Learned model{% endif %}</p>
         <h2 class="card-title">Churn propensity engine</h2>
       </div>
-      <span class="pill pill-pine">v{{ model_version }}</span>
+      <span class="pill {% if model_fallback %}pill-marigold{% else %}pill-pine{% endif %}">{% if model_fallback %}fallback{% else %}v{{ model_version }}{% endif %}</span>
     </div>
     <p class="caption">Algorithm: {{ model_algorithm }} · trained {{ model_trained_at }} on {{ model_samples }} historical snapshots · decision threshold {{ model_threshold }}.</p>
+    {% if model_fallback %}
+    <p class="hint mt">Not enough labelled churn/rescue history yet to fit learned weights honestly. Predictions currently come from the transparent rule prior, and the model retrains automatically as purchase history grows.</p>
+    {% endif %}
     {% if has_metrics %}
     <dl class="metric-grid">
       <div><dt>AUC</dt><dd>{{ auc }}</dd></div>
@@ -81,7 +85,7 @@
       </li>
       {% endfor %}
     </ul>
-    <p class="hint mt">Weights are learned from your own purchase history with L2-regularised logistic regression and evaluated on a time-ordered holdout. Positive weights raise churn risk; negative weights lower it.</p>
+    <p class="hint mt">Weights are the current coefficients behind the churn score. When the learned model is active they are fitted with L2-regularised logistic regression on your own purchase history and evaluated on a time-ordered holdout; in fallback they are the transparent prior. Positive weights raise churn risk; negative weights lower it.</p>
   </article>
 
   <article class="card" data-reveal>
@@ -125,30 +129,31 @@
   <article class="card" data-reveal>
     <div class="card-head">
       <div>
-        <p class="overline">Sales response model</p>
+        <p class="overline">{% if response.fallback %}Fallback forecast{% else %}Sales response model{% endif %}</p>
         <h2 class="card-title">Weekly sales forecast</h2>
       </div>
-      <span class="pill pill-pine">v{{ response.version }}</span>
+      <span class="pill {% if response.fallback %}pill-marigold{% else %}pill-pine{% endif %}">{% if response.fallback %}fallback{% else %}v{{ response.version }}{% endif %}</span>
     </div>
-    <p class="caption">{{ response.algorithm }} · trained {{ response.trained_at }} on {{ response.weeks }} weeks ({{ response.samples }} samples).</p>
+    <p class="caption">{{ response.algorithm }} · trained {{ response.trained_at }} on {{ response.weeks }} weeks ({{ response.samples }} samples) · evaluation: {{ response.evaluation }}.</p>
     <dl class="metric-grid">
       <div><dt>Next 30-day sales</dt><dd>{{ plan.forecast_30 }}</dd></div>
       <div><dt>Next 90-day sales</dt><dd>{{ plan.forecast_90 }}</dd></div>
-      <div><dt>Backtest MAPE</dt><dd>{{ response.mape }}</dd></div>
+      <div><dt>{% if response.fallback %}Error metric{% else %}MAPE ({{ response.evaluation }}){% endif %}</dt><dd>{{ response.mape }}</dd></div>
       <div><dt>MAE</dt><dd>{{ response.mae }}</dd></div>
       <div><dt>R²</dt><dd>{{ response.r2 }}</dd></div>
       <div><dt>Forecast confidence</dt><dd>{{ response.confidence }}</dd></div>
     </dl>
-    <p class="overline mt">Learned reward economics</p>
+    <p class="overline mt">Reward economics</p>
     <dl class="flag-facts">
       <div><dt>Reward rate</dt><dd>{{ response.reward_rate }} of sales</dd></div>
       <div><dt>Avg weekly sales</dt><dd>{{ response.avg_weekly_revenue }}</dd></div>
       <div><dt>Avg weekly rewards</dt><dd>{{ response.avg_weekly_reward }}</dd></div>
+      <div><dt>Reward elasticity</dt><dd>{{ response.reward_elasticity }}</dd></div>
     </dl>
     {% if response.fallback %}
-    <p class="hint mt">Not enough weekly history yet, so this forecast falls back to a conservative average until purchases accumulate.</p>
+    <p class="hint mt">Not enough weekly history yet, so this forecast falls back to a conservative average until purchases accumulate. The error figures above are not a learned backtest.</p>
     {% else %}
-    <p class="hint mt">Ridge autoregression learns from your own weekly sales history and is backtested on a time-ordered holdout. MAPE is mean absolute percentage error; lower is better.</p>
+    <p class="hint mt">Ridge autoregression learns from your own weekly sales and lagged reward spend; future reward spend is held at the recent 4-week average. Error metrics are reported on a time-ordered holdout where enough weeks exist. MAPE is mean absolute percentage error; lower is better.</p>
     {% endif %}
   </article>
 
@@ -263,7 +268,7 @@
       </div>
       <span class="pill {% if winback_policy.eligible_count > 0 %}pill-pine{% else %}pill-muted{% endif %}">{{ winback_policy.eligible_count }} eligible</span>
     </div>
-    <p class="caption">{{ winback_policy.algorithm }} · v{{ winback_policy.version }} · trained {{ winback_policy.trained_at }} · {{ winback_policy.outcomes_observed }} prior outcome{% if winback_policy.outcomes_observed != 1 %}s{% endif %} observed ({{ winback_policy.outcomes_reactivated }} reactivated, {{ winback_policy.empirical_success }}) · uplift {{ winback_policy.uplift_odds }} · reward elasticity {{ winback_policy.reward_elasticity }}.</p>
+<p class="caption">{{ winback_policy.algorithm }} · v{{ winback_policy.version }} · trained {{ winback_policy.trained_at }} · {% if winback_policy.fallback %}fallback prior: only {{ winback_policy.outcomes_observed }} outcome{% if winback_policy.outcomes_observed != 1 %}s{% endif %} observed so far, so it assumes a 35% reactivation prior{% else %}{{ winback_policy.outcomes_observed }} outcome{% if winback_policy.outcomes_observed != 1 %}s{% endif %} observed ({{ winback_policy.outcomes_reactivated }} reactivated, {{ winback_policy.empirical_success }} reactivated){% endif %} · {% if winback_policy.fallback %}prior uplift{% else %}uplift{% endif %} {{ winback_policy.uplift_odds }} · reward elasticity {{ winback_policy.reward_elasticity }}.</p>
     <dl class="metric-grid">
       <div><dt>Reward cooldown</dt><dd>{{ winback_policy.cooldown_days }} days</dd></div>
       <div><dt>Max per 180 days</dt><dd>{{ winback_policy.max_per_180_days }}</dd></div>

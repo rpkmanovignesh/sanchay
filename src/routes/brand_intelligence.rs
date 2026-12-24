@@ -112,6 +112,7 @@ struct IntelligencePage {
     generated_at: String,
     model_algorithm: String,
     model_version: i64,
+    model_fallback: bool,
     model_trained_at: String,
     model_samples: usize,
     model_threshold: String,
@@ -166,6 +167,8 @@ struct ResponseView {
     reward_rate: String,
     avg_weekly_revenue: String,
     avg_weekly_reward: String,
+    reward_elasticity: String,
+    evaluation: String,
     fallback: bool,
 }
 
@@ -327,6 +330,16 @@ fn response_view(r: &ResponseModelInfo) -> ResponseView {
         reward_rate: format!("{:.1}%", r.effective_reward_rate_bps as f64 / 100.0),
         avg_weekly_revenue: format_paise(r.avg_weekly_revenue_paise),
         avg_weekly_reward: format_paise(r.avg_weekly_reward_paise),
+        reward_elasticity: if r.reward_elasticity_learned {
+            format!("{:.2} (learned, shrunk)", r.reward_elasticity)
+        } else {
+            format!("{:.2} (prior)", r.reward_elasticity)
+        },
+        evaluation: match r.evaluation.as_str() {
+            "time_ordered_holdout" => "time-ordered holdout".to_string(),
+            "in_sample" => "in-sample (too few weeks for a holdout)".to_string(),
+            _ => "not evaluated (insufficient history)".to_string(),
+        },
         fallback: r.fallback,
     }
 }
@@ -433,7 +446,11 @@ fn winback_policy_view(p: &WinbackPolicy, report: &IntelligenceReport) -> Winbac
         outcomes_reactivated: p.outcomes_reactivated,
         empirical_success: format!("{:.1}%", p.empirical_success_pct),
         uplift_odds: format!("{:.2}×", p.uplift_odds),
-        reward_elasticity: format!("{:.2}", p.reward_elasticity),
+        reward_elasticity: if p.reward_elasticity_learned {
+            format!("{:.2} (learned, shrunk)", p.reward_elasticity)
+        } else {
+            format!("{:.2} (prior)", p.reward_elasticity)
+        },
         fallback: p.fallback,
         cooldown_days: p.cooldown_days,
         max_per_180_days: p.max_per_180_days,
@@ -605,6 +622,7 @@ async fn intelligence_page(
         generated_at: fmt_datetime(report.generated_at),
         model_algorithm: report.model.algorithm.replace('_', " "),
         model_version: report.model.version,
+        model_fallback: report.model.fallback,
         model_trained_at: fmt_datetime(report.model.trained_at),
         model_samples: report.model.samples,
         model_threshold: format!("{:.0}%", report.model.threshold * 100.0),

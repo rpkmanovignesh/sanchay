@@ -51,6 +51,14 @@ pub const FEATURE_NAMES: [&str; 5] = [
     "rhythm_irregularity",
 ];
 const CHURN_HORIZON_DAYS: i64 = 30;
+/// Learned artifacts older than this are refreshed on read even if the daily
+/// maintenance job has not run yet (for example after a cold start or an
+/// interrupted timer). This keeps predictions from drifting on stale weights.
+const MODEL_MAX_AGE_SECS: i64 = 24 * 60 * 60;
+
+fn model_is_fresh(trained_at: i64, now: i64) -> bool {
+    now.saturating_sub(trained_at) < MODEL_MAX_AGE_SECS
+}
 const THRESHOLD_GRID: [f64; 11] = [
     0.30, 0.35, 0.40, 0.45, 0.50, 0.55, 0.60, 0.65, 0.70, 0.75, 0.80,
 ];
@@ -539,12 +547,13 @@ pub async fn train_and_save_model(
     .fetch_all(pool)
     .await?;
     let mut artifact = train_artifact(&rows, now);
+    let mut tx = pool.begin().await?;
     let next_version: i64 = sqlx::query_scalar(
         "SELECT COALESCE(MAX(version), 0) + 1 FROM ml_models WHERE brand_id = ? AND model_kind = ?",
     )
     .bind(brand_id)
     .bind(MODEL_KIND)
-    .fetch_one(pool)
+    .fetch_one(&mut *tx)
     .await?;
     artifact.version = next_version;
     let metrics_json = serde_json::to_string(&artifact.metrics)?;
@@ -560,7 +569,7 @@ pub async fn train_and_save_model(
     .bind(artifact.samples as i64)
     .bind(&metrics_json)
     .bind(&artifact_json)
-    .execute(pool)
+    .execute(&mut *tx)
     .await?;
     // Keep a bounded model history (latest 30 versions per brand).
     sqlx::query(
@@ -576,8 +585,9 @@ pub async fn train_and_save_model(
     .bind(MODEL_KIND)
     .bind(brand_id)
     .bind(MODEL_KIND)
-    .execute(pool)
+    .execute(&mut *tx)
     .await?;
+    tx.commit().await?;
     Ok(artifact)
 }
 
@@ -598,7 +608,9 @@ pub async fn ensure_model(
     now: i64,
 ) -> anyhow::Result<ChurnArtifact> {
     if let Some(artifact) = load_latest_model(pool, brand_id).await? {
-        return Ok(artifact);
+        if model_is_fresh(artifact.trained_at, now) {
+            return Ok(artifact);
+        }
     }
     train_and_save_model(pool, brand_id, now).await
 }
@@ -668,6 +680,9 @@ pub struct ModelInfo {
     pub threshold: f64,
     pub metrics: ModelMetrics,
     pub feature_weights: Vec<FeatureWeight>,
+    /// True while there is not enough labelled history to fit the learned model;
+    /// predictions then come from the transparent heuristic prior.
+    pub fallback: bool,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -784,6 +799,9 @@ pub struct ResponseModelInfo {
     pub effective_reward_rate_bps: i64,
     pub avg_weekly_revenue_paise: i64,
     pub avg_weekly_reward_paise: i64,
+    pub reward_elasticity: f64,
+    pub reward_elasticity_learned: bool,
+    pub evaluation: String,
     pub fallback: bool,
 }
 
@@ -855,6 +873,7 @@ pub struct WinbackPolicy {
     pub empirical_success_pct: f64,
     pub uplift_odds: f64,
     pub reward_elasticity: f64,
+    pub reward_elasticity_learned: bool,
     pub fallback: bool,
     pub cooldown_days: i64,
     pub max_per_180_days: i64,
@@ -1565,12 +1584,15 @@ async fn store_artifact<T: Serialize>(
     samples: usize,
     trained_at: i64,
 ) -> anyhow::Result<i64> {
+    // Reserve the version, insert and prune inside one transaction so two
+    // concurrent trainers can never race onto the same UNIQUE version.
+    let mut tx = pool.begin().await?;
     let next_version: i64 = sqlx::query_scalar(
         "SELECT COALESCE(MAX(version), 0) + 1 FROM ml_models WHERE brand_id = ? AND model_kind = ?",
     )
     .bind(brand_id)
     .bind(kind)
-    .fetch_one(pool)
+    .fetch_one(&mut *tx)
     .await?;
     let json = serde_json::to_string(artifact)?;
     sqlx::query(
@@ -1584,7 +1606,7 @@ async fn store_artifact<T: Serialize>(
     .bind(samples as i64)
     .bind(&json)
     .bind(&json)
-    .execute(pool)
+    .execute(&mut *tx)
     .await?;
     sqlx::query(
         "DELETE FROM ml_models
@@ -1599,8 +1621,9 @@ async fn store_artifact<T: Serialize>(
     .bind(kind)
     .bind(brand_id)
     .bind(kind)
-    .execute(pool)
+    .execute(&mut *tx)
     .await?;
+    tx.commit().await?;
     Ok(next_version)
 }
 
@@ -1653,11 +1676,49 @@ pub struct ResponseArtifact {
     pub avg_weekly_revenue_paise: i64,
     pub avg_weekly_reward_paise: i64,
     pub forecast_confidence_pct: f64,
+    /// Learned reward-spend elasticity of sales (shrunk toward 0.30 when data
+    /// is thin), used to size win-back reward changes.
+    pub reward_elasticity: f64,
+    pub reward_elasticity_learned: bool,
+    /// `time_ordered_holdout`, `in_sample` or `none` — how error metrics were measured.
+    pub evaluation: String,
     pub fallback: bool,
 }
 
-fn fit_weekly_series(rev: &[f64]) -> (String, Vec<f64>, Vec<f64>, Vec<f64>, usize, f64, f64) {
-    // Returns (algorithm, coefficients, weekly forecast, fitted values, samples, mae, mape)
+struct SeriesFit {
+    algorithm: String,
+    coefficients: Vec<f64>,
+    forecast: Vec<f64>,
+    fitted: Vec<f64>,
+    samples: usize,
+    mae: f64,
+    mape: f64,
+    r2: f64,
+    evaluation: String,
+}
+
+fn regression_scores(preds: &[f64], actual: &[f64]) -> (f64, f64, f64) {
+    let n = actual.len().max(1) as f64;
+    let mean = actual.iter().sum::<f64>() / n;
+    let (mut abs_err, mut pct_err, mut sse, mut sst) = (0.0, 0.0, 0.0, 0.0);
+    for (pred, &act) in preds.iter().zip(actual.iter()) {
+        abs_err += (pred - act).abs();
+        pct_err += (pred - act).abs() / act.abs().max(1000.0);
+        sse += (pred - act).powi(2);
+        sst += (act - mean).powi(2);
+    }
+    let r2 = if sst > 1e-6 {
+        (1.0 - sse / sst).clamp(-1.0, 1.0)
+    } else {
+        0.0
+    };
+    (abs_err / n, pct_err / n * 100.0, r2)
+}
+
+/// Fit weekly revenue with lagged revenue and lagged reward spend as an
+/// exogenous regressor. With fewer than 5 weeks it degrades honestly to a
+/// linear trend, and below 2 weeks to a flat recent average.
+fn fit_weekly_series(rev: &[f64], rew: &[f64]) -> SeriesFit {
     let n = rev.len();
     let mean = if n > 0 {
         rev.iter().sum::<f64>() / n as f64
@@ -1665,123 +1726,143 @@ fn fit_weekly_series(rev: &[f64]) -> (String, Vec<f64>, Vec<f64>, Vec<f64>, usiz
         1.0
     };
     let scale = mean.abs().max(1000.0);
+    let reward_at = |idx: usize| rew.get(idx).copied().unwrap_or(0.0).max(0.0);
     if n >= 5 {
+        // [intercept, rev lag 1, rev lag 2, reward lag 1, reward lag 2, trend]
         let xs_all: Vec<Vec<f64>> = (2..n)
             .map(|t| {
                 vec![
                     1.0,
                     rev[t - 1] / scale,
                     rev[t - 2] / scale,
+                    reward_at(t - 1) / scale,
+                    reward_at(t - 2) / scale,
                     t as f64 / n as f64,
                 ]
             })
             .collect();
         let ys_all: Vec<f64> = (2..n).map(|t| rev[t] / scale).collect();
         let samples = xs_all.len();
-        let split = ((samples as f64) * 0.8).round() as usize;
-        let split = split.clamp(1, samples.saturating_sub(1).max(1));
-        let (_w, mae, mape) = if samples >= 4 {
-            let train_xs = &xs_all[..split];
-            let train_ys = &ys_all[..split];
-            let w = fit_ridge(train_xs, train_ys, 0.6);
-            let test_xs = &xs_all[split..];
-            let test_ys = &ys_all[split..];
-            let mut abs_err = 0.0f64;
-            let mut pct_err = 0.0f64;
-            for (x, &y) in test_xs.iter().zip(test_ys.iter()) {
-                let pred = dot(&w, x);
-                let actual = y * scale;
-                let pred_paise = pred * scale;
-                abs_err += (pred_paise - actual).abs();
-                pct_err += (pred_paise - actual).abs() / actual.abs().max(1000.0);
-            }
-            let cnt = test_xs.len().max(1) as f64;
-            (w, abs_err / cnt, pct_err / cnt * 100.0)
+        let (trial_w, eval_xs, eval_ys, evaluation) = if samples >= 4 {
+            let split = ((samples as f64) * 0.8).round() as usize;
+            let split = split.clamp(1, samples - 1);
+            let w = fit_ridge(&xs_all[..split], &ys_all[..split], 0.6);
+            (
+                w,
+                &xs_all[split..],
+                &ys_all[split..],
+                "time_ordered_holdout",
+            )
         } else {
             let w = fit_ridge(&xs_all, &ys_all, 0.6);
-            let mut abs_err = 0.0;
-            let mut pct_err = 0.0;
-            for (x, &y) in xs_all.iter().zip(ys_all.iter()) {
-                let pred = dot(&w, x) * scale;
-                let actual = y * scale;
-                abs_err += (pred - actual).abs();
-                pct_err += (pred - actual).abs() / actual.abs().max(1000.0);
-            }
-            let cnt = samples.max(1) as f64;
-            (w, abs_err / cnt, pct_err / cnt * 100.0)
+            (w, &xs_all[..], &ys_all[..], "in_sample")
         };
+        let eval_preds: Vec<f64> = eval_xs.iter().map(|x| dot(&trial_w, x) * scale).collect();
+        let eval_actual: Vec<f64> = eval_ys.iter().map(|y| y * scale).collect();
+        let (mae, mape, r2) = regression_scores(&eval_preds, &eval_actual);
+        // Refit on all available weeks for the production forecast; the
+        // reported error stays the out-of-sample score above.
         let final_w = fit_ridge(&xs_all, &ys_all, 0.6);
         let fitted: Vec<f64> = xs_all
             .iter()
-            .zip(ys_all.iter())
-            .map(|(x, &y)| {
-                let residual = y - dot(&final_w, x);
-                (y + residual) * scale
-            })
+            .map(|x| (dot(&final_w, x) * scale).max(0.0))
             .collect();
+        // Future reward spend is unknown, so hold it at the recent 4-week
+        // average rather than inventing a spend trend.
+        let recent_len = n.min(4);
+        let future_reward = (n.saturating_sub(recent_len)..n)
+            .map(reward_at)
+            .sum::<f64>()
+            / recent_len.max(1) as f64;
         let mut fc = Vec::with_capacity(13);
         let mut last1 = rev[n - 1];
         let mut last2 = rev[n - 2];
         for k in 0..13 {
             let t = n + k;
-            let x = vec![1.0, last1 / scale, last2 / scale, t as f64 / n as f64];
+            let x = vec![
+                1.0,
+                last1 / scale,
+                last2 / scale,
+                future_reward / scale,
+                future_reward / scale,
+                t as f64 / n as f64,
+            ];
             let val = (dot(&final_w, &x) * scale).max(0.0);
             fc.push(val);
             last2 = last1;
             last1 = val;
         }
-        return (
-            "ridge_autoregression_v1".to_string(),
-            final_w,
-            fc,
+        return SeriesFit {
+            algorithm: "ridge_reward_autoregression_v1".to_string(),
+            coefficients: final_w,
+            forecast: fc,
             fitted,
             samples,
             mae,
             mape,
-        );
+            r2,
+            evaluation: evaluation.to_string(),
+        };
     }
     if n >= 2 {
         let xs: Vec<Vec<f64>> = (0..n).map(|t| vec![1.0, t as f64 / n as f64]).collect();
         let ys: Vec<f64> = rev.iter().map(|v| v / scale).collect();
         let w = fit_ridge(&xs, &ys, 0.4);
-        let fitted: Vec<f64> = xs.iter().zip(ys.iter()).map(|(_x, &y)| y * scale).collect();
-        // Compute predictions honestly for residual metrics.
-        let mut abs_err = 0.0;
-        let mut pct_err = 0.0;
-        let mut fitted_real = Vec::with_capacity(n);
-        for (x, &actual) in xs.iter().zip(rev.iter()) {
-            let pred = (dot(&w, x) * scale).max(0.0);
-            fitted_real.push(pred);
-            abs_err += (pred - actual).abs();
-            pct_err += (pred - actual).abs() / actual.abs().max(1000.0);
-        }
-        let _ = fitted;
+        let preds: Vec<f64> = xs.iter().map(|x| (dot(&w, x) * scale).max(0.0)).collect();
+        let (mae, mape, r2) = regression_scores(&preds, rev);
         let mut fc = Vec::with_capacity(13);
         for k in 0..13 {
             let t = n + k;
             let x = vec![1.0, t as f64 / n as f64];
             fc.push((dot(&w, &x) * scale).max(0.0));
         }
-        return (
-            "linear_trend_ridge_v1".to_string(),
-            w,
-            fc,
-            fitted_real,
-            n,
-            abs_err / n as f64,
-            pct_err / n as f64 * 100.0,
-        );
+        return SeriesFit {
+            algorithm: "linear_trend_ridge_v1".to_string(),
+            coefficients: w,
+            forecast: fc,
+            fitted: preds,
+            samples: n,
+            mae,
+            mape,
+            r2,
+            evaluation: "in_sample".to_string(),
+        };
     }
     let avg = rev.first().copied().unwrap_or(0.0).max(0.0);
-    (
-        "recent_average_v1".to_string(),
-        vec![mean / scale],
-        vec![avg; 13],
-        vec![avg],
-        n,
-        0.0,
-        0.0,
-    )
+    SeriesFit {
+        algorithm: "recent_average_v1".to_string(),
+        coefficients: vec![mean / scale],
+        forecast: vec![avg; 13],
+        fitted: vec![avg; n],
+        samples: n,
+        mae: 0.0,
+        mape: 0.0,
+        r2: 0.0,
+        evaluation: "none".to_string(),
+    }
+}
+
+/// Estimate the elasticity of weekly sales to weekly reward spend from the
+/// brand's own weekly aggregates, shrunk toward a conservative 0.30 prior.
+/// Returns `(elasticity, learned_from_enough_data)`.
+fn estimate_reward_elasticity(rev: &[f64], rew: &[f64]) -> (f64, bool) {
+    let prior = 0.30;
+    let pairs: Vec<(f64, f64)> = rev
+        .iter()
+        .zip(rew.iter())
+        .filter(|(r, w)| **r > 0.0 && **w > 0.0)
+        .map(|(r, w)| ((1.0 + w).ln(), (1.0 + r).ln()))
+        .collect();
+    if pairs.len() < 4 {
+        return (prior, false);
+    }
+    let xs: Vec<Vec<f64>> = pairs.iter().map(|(x, _)| vec![1.0, *x]).collect();
+    let ys: Vec<f64> = pairs.iter().map(|(_, y)| *y).collect();
+    let w = fit_ridge(&xs, &ys, 0.5);
+    let slope = w.get(1).copied().unwrap_or(prior).clamp(0.0, 1.2);
+    let n = pairs.len() as f64;
+    let shrunk = (slope * n + prior * 6.0) / (n + 6.0);
+    ((shrunk * 100.0).round() / 100.0, true)
 }
 
 async fn train_response_artifact(
@@ -1839,35 +1920,19 @@ async fn train_response_artifact(
         }
     }
     let _ = window_start;
-    let (algorithm, coefficients, forecast, _fitted, samples, mae, mape) = fit_weekly_series(&rev);
-    let scale = if rev.is_empty() {
-        1.0
-    } else {
-        (rev.iter().sum::<f64>() / rev.len() as f64)
-            .abs()
-            .max(1000.0)
-    };
-    let mut sse = 0.0f64;
-    let mut sst = 0.0f64;
+    let SeriesFit {
+        algorithm,
+        coefficients,
+        forecast,
+        fitted: _fitted,
+        samples,
+        mae,
+        mape,
+        r2,
+        evaluation,
+    } = fit_weekly_series(&rev, &rew);
     let mean = rev.iter().sum::<f64>() / rev.len().max(1) as f64;
-    if rev.len() >= 3 && algorithm.starts_with("ridge_auto") {
-        for t in 2..rev.len() {
-            let x = vec![
-                1.0,
-                rev[t - 1] / scale,
-                rev[t - 2] / scale,
-                t as f64 / rev.len() as f64,
-            ];
-            let pred = dot(&coefficients, &x) * scale;
-            sse += (pred - rev[t]).powi(2);
-            sst += (rev[t] - mean).powi(2);
-        }
-    }
-    let r2 = if sst > 1e-6 {
-        (1.0 - sse / sst).clamp(-1.0, 1.0)
-    } else {
-        0.0
-    };
+    let (reward_elasticity, elasticity_learned) = estimate_reward_elasticity(&rev, &rew);
     let next_30 = if forecast.len() >= 5 {
         forecast[..4].iter().sum::<f64>() + forecast[4] * 2.0 / 7.0
     } else {
@@ -1917,6 +1982,9 @@ async fn train_response_artifact(
         avg_weekly_revenue_paise: mean.round() as i64,
         avg_weekly_reward_paise: (rew.iter().sum::<f64>() / rew.len().max(1) as f64).round() as i64,
         forecast_confidence_pct: (confidence * 10.0).round() / 10.0,
+        reward_elasticity,
+        reward_elasticity_learned: elasticity_learned,
+        evaluation,
         fallback: n_weeks < 3 || rev.iter().sum::<f64>() <= 0.0,
     };
     Ok(artifact)
@@ -1960,7 +2028,9 @@ pub async fn ensure_response_model(
     now: i64,
 ) -> anyhow::Result<ResponseArtifact> {
     if let Some(art) = load_response_artifact(pool, brand_id).await? {
-        return Ok(art);
+        if model_is_fresh(art.trained_at, now) {
+            return Ok(art);
+        }
     }
     train_and_save_response_model(pool, brand_id, now).await
 }
@@ -1980,6 +2050,7 @@ pub struct WinbackArtifact {
     pub empirical_success_pct: f64,
     pub uplift_odds: f64,
     pub reward_elasticity: f64,
+    pub reward_elasticity_learned: bool,
     pub fallback: bool,
 }
 
@@ -1994,6 +2065,7 @@ impl WinbackArtifact {
             empirical_success_pct: 35.0,
             uplift_odds: 1.35,
             reward_elasticity: 0.30,
+            reward_elasticity_learned: false,
             fallback: true,
         }
     }
@@ -2003,6 +2075,8 @@ async fn train_winback_artifact(
     pool: &SqlitePool,
     brand_id: i64,
     now: i64,
+    reward_elasticity: f64,
+    reward_elasticity_learned: bool,
 ) -> anyhow::Result<WinbackArtifact> {
     const RESPONSE_WINDOW: i64 = 21 * DAY;
     let rows: Vec<(i64, i64)> = sqlx::query_as(
@@ -2034,16 +2108,29 @@ async fn train_winback_artifact(
     } else {
         baseline
     };
+    let fallback = observed < 5;
     Ok(WinbackArtifact {
-        algorithm: "empirical_bayes_uplift_v1".to_string(),
+        algorithm: if fallback {
+            "empirical_bayes_prior_v1".to_string()
+        } else {
+            "empirical_bayes_uplift_v1".to_string()
+        },
         version: 0,
         trained_at: now,
         outcomes_observed: observed,
         outcomes_reactivated: reactivated,
-        empirical_success_pct: (actual_rate * 1000.0).round() / 10.0,
+        // In fallback the reported rate is the conservative prior, not the
+        // noisy rate from one or two outcomes; observed/reactivated still
+        // report the raw evidence.
+        empirical_success_pct: if fallback {
+            baseline * 100.0
+        } else {
+            (actual_rate * 1000.0).round() / 10.0
+        },
         uplift_odds: (uplift * 100.0).round() / 100.0,
-        reward_elasticity: 0.30,
-        fallback: observed < 5,
+        reward_elasticity: reward_elasticity.clamp(0.05, 1.2),
+        reward_elasticity_learned,
+        fallback,
     })
 }
 
@@ -2064,7 +2151,12 @@ pub async fn train_and_save_winback_model(
     brand_id: i64,
     now: i64,
 ) -> anyhow::Result<WinbackArtifact> {
-    let mut artifact = train_winback_artifact(pool, brand_id, now).await?;
+    let (elasticity, elasticity_learned) = load_response_artifact(pool, brand_id)
+        .await?
+        .map(|r| (r.reward_elasticity, r.reward_elasticity_learned))
+        .unwrap_or((0.30, false));
+    let mut artifact =
+        train_winback_artifact(pool, brand_id, now, elasticity, elasticity_learned).await?;
     let version = store_artifact(
         pool,
         brand_id,
@@ -2084,7 +2176,9 @@ pub async fn ensure_winback_model(
     now: i64,
 ) -> anyhow::Result<WinbackArtifact> {
     if let Some(art) = load_winback_artifact(pool, brand_id).await? {
-        return Ok(art);
+        if model_is_fresh(art.trained_at, now) {
+            return Ok(art);
+        }
     }
     train_and_save_winback_model(pool, brand_id, now).await
 }
@@ -2941,6 +3035,7 @@ pub async fn build_report(
         threshold: model.threshold,
         metrics: model.metrics.clone(),
         feature_weights: model.factor_weights(),
+        fallback: model.version == 0 || model.algorithm.contains("fallback"),
     };
     let response_model = ResponseModelInfo {
         algorithm: response_artifact.algorithm.clone(),
@@ -2955,6 +3050,9 @@ pub async fn build_report(
         effective_reward_rate_bps: response_artifact.effective_reward_rate_bps,
         avg_weekly_revenue_paise: response_artifact.avg_weekly_revenue_paise,
         avg_weekly_reward_paise: response_artifact.avg_weekly_reward_paise,
+        reward_elasticity: response_artifact.reward_elasticity,
+        reward_elasticity_learned: response_artifact.reward_elasticity_learned,
+        evaluation: response_artifact.evaluation.clone(),
         fallback: response_artifact.fallback,
     };
 
@@ -3039,6 +3137,7 @@ pub async fn build_report(
             empirical_success_pct: winback_model.empirical_success_pct,
             uplift_odds: winback_model.uplift_odds,
             reward_elasticity: winback_model.reward_elasticity,
+            reward_elasticity_learned: winback_model.reward_elasticity_learned,
             fallback: winback_model.fallback,
             cooldown_days: cfg.winback_cooldown_days,
             max_per_180_days: cfg.winback_max_per_180_days,
@@ -3388,20 +3487,20 @@ mod tests {
 
     #[test]
     fn weekly_series_forecast_falls_back_and_tracks_trend() {
-        let (algorithm, _w, forecast, _fitted, samples, _mae, _mape) =
-            fit_weekly_series(&[10_000.0, 12_000.0, 14_000.0, 16_000.0, 18_000.0]);
-        assert!(algorithm.contains("ridge"));
-        assert_eq!(samples, 3);
-        assert_eq!(forecast.len(), 13);
+        let fit = fit_weekly_series(&[10_000.0, 12_000.0, 14_000.0, 16_000.0, 18_000.0], &[]);
+        assert!(fit.algorithm.contains("ridge"));
+        assert_eq!(fit.samples, 3);
+        assert_eq!(fit.forecast.len(), 13);
+        assert!(fit.fitted.len() == 3);
+        assert!(fit.mae >= 0.0);
         assert!(
-            forecast[0] > 14_000.0,
+            fit.forecast[0] > 14_000.0,
             "rising weekly sales should forecast above the series mean, got {}",
-            forecast[0]
+            fit.forecast[0]
         );
 
-        let (fallback, _w, forecast, _fitted, _samples, _mae, _mape) =
-            fit_weekly_series(&[20_000.0]);
-        assert_eq!(fallback, "recent_average_v1");
-        assert!(forecast.iter().all(|v| (*v - 20_000.0).abs() < 1e-6));
+        let fit = fit_weekly_series(&[20_000.0], &[]);
+        assert_eq!(fit.algorithm, "recent_average_v1");
+        assert!(fit.forecast.iter().all(|v| (*v - 20_000.0).abs() < 1e-6));
     }
 }

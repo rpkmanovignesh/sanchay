@@ -13,6 +13,7 @@ use sqlx::FromRow;
 
 use super::{AppError, RetailerUser};
 use crate::auth;
+use crate::config::Config;
 use crate::cookies;
 use crate::models::{BrandRetailer, Retailer};
 use crate::money::format_paise;
@@ -65,10 +66,14 @@ struct RetailerAuthPage {
     phone_value: String,
     city_value: String,
     google_ready: bool,
+    home: String,
+    customer_login: String,
+    brand_login: String,
 }
 
 #[allow(clippy::too_many_arguments)]
 fn retailer_auth(
+    cfg: &Config,
     is_login: bool,
     headers: &HeaderMap,
     error: Option<String>,
@@ -90,6 +95,9 @@ fn retailer_auth(
         phone_value,
         city_value,
         google_ready,
+        home: cfg.partner_home(),
+        customer_login: cfg.consumer_link("/login"),
+        brand_login: cfg.partner_link("/brand/login"),
     };
     cookies::render(headers, page)
 }
@@ -97,6 +105,7 @@ fn retailer_auth(
 async fn login_page(State(state): State<AppState>, headers: HeaderMap) -> Response {
     let google_ready = state.cfg.google_configured();
     retailer_auth(
+        &state.cfg,
         true,
         &headers,
         None,
@@ -111,6 +120,7 @@ async fn login_page(State(state): State<AppState>, headers: HeaderMap) -> Respon
 async fn register_page(State(state): State<AppState>, headers: HeaderMap) -> Response {
     let google_ready = state.cfg.google_configured();
     retailer_auth(
+        &state.cfg,
         false,
         &headers,
         None,
@@ -152,6 +162,7 @@ async fn login_submit(
     if state.limiter.hit(&guard_key, 5, 900).is_err() {
         let google_ready = state.cfg.google_configured();
         return Ok(retailer_auth(
+            &state.cfg,
             true,
             &headers,
             Some("Too many sign-in attempts. Please wait a few minutes and try again.".to_string()),
@@ -182,7 +193,7 @@ async fn login_submit(
             );
             cookies::append_set_cookie(
                 &mut res,
-                cookies::cookie_for(
+                cookies::partner_cookie_for(
                     &token,
                     state.cfg.session_days * DAY,
                     state.cfg.cookie_secure,
@@ -196,6 +207,7 @@ async fn login_submit(
 
     let google_ready = state.cfg.google_configured();
     Ok(retailer_auth(
+        &state.cfg,
         true,
         &headers,
         Some("That email and password don't match a retailer account.".to_string()),
@@ -249,6 +261,7 @@ async fn register_submit(
     if !problems.is_empty() {
         let google_ready = state.cfg.google_configured();
         return Ok(retailer_auth(
+            &state.cfg,
             false,
             &headers,
             Some(problems.join(" ")),
@@ -295,7 +308,7 @@ async fn register_submit(
     let mut res = flash_redirect(&state, "/retailer", &message);
     cookies::append_set_cookie(
         &mut res,
-        cookies::cookie_for(
+        cookies::partner_cookie_for(
             &token,
             state.cfg.session_days * DAY,
             state.cfg.cookie_secure,
@@ -1110,7 +1123,7 @@ async fn change_password_submit(
             );
             cookies::append_set_cookie(
                 &mut res,
-                cookies::cookie_for(
+                cookies::partner_cookie_for(
                     &token,
                     state.cfg.session_days * DAY,
                     state.cfg.cookie_secure,

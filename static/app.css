@@ -1,42 +1,10 @@
 /* ==========================================================================
-   Sanchay — Marigold Ledger
-   A sunlit mercantile atelier: hand-pressed paper, double-entry ink,
-   marigold highlights and a living WebGL ledger field.
-   Light theme only. Fraunces (display) + Instrument Sans (utility).
+   Sanchay structural base layer (layout + legacy component classes).
+   The named palette, type and components are owned by theme.css, which is
+   loaded after this file and remaps the older tokens onto the Counter Slip
+   system.
    ========================================================================== */
 
-@font-face {
-  font-family: 'Fraunces';
-  font-style: italic;
-  font-weight: 400 700;
-  font-display: swap;
-  src: url(/static/fonts/Fraunces-italic-latin-ext.woff2?v=3) format('woff2');
-  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF;
-}
-@font-face {
-  font-family: 'Fraunces';
-  font-style: italic;
-  font-weight: 400 700;
-  font-display: swap;
-  src: url(/static/fonts/Fraunces-italic-latin.woff2?v=3) format('woff2');
-  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
-}
-@font-face {
-  font-family: 'Fraunces';
-  font-style: normal;
-  font-weight: 400 700;
-  font-display: swap;
-  src: url(/static/fonts/Fraunces-normal-latin-ext.woff2?v=3) format('woff2');
-  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF;
-}
-@font-face {
-  font-family: 'Fraunces';
-  font-style: normal;
-  font-weight: 400 700;
-  font-display: swap;
-  src: url(/static/fonts/Fraunces-normal-latin.woff2?v=3) format('woff2');
-  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
-}
 @font-face {
   font-family: 'Instrument Sans';
   font-style: italic;
@@ -71,26 +39,6 @@
 }
 
 :root {
-  --canvas: #F6EFE3;
-  --paper: #FFFDF7;
-  --paper-deep: #EFE4D2;
-  --line: #DFD2BC;
-  --line-soft: #EBE1D0;
-  --ink: #171512;
-  --ink-soft: #4C443A;
-  --muted: #7B6E5F;
-  --pine: #123E2B;
-  --pine-bright: #1F6A4A;
-  --pine-light: #DCEADF;
-  --pine-wash: #EDF4EE;
-  --marigold: #E7902E;
-  --marigold-soft: #FBE7C8;
-  --gold: #B97A16;
-  --vermilion: #C24C2F;
-  --vermilion-soft: #F6DDD4;
-  --indigo: #27375E;
-  --moss: #75824D;
-
   --shadow-card: 0 20px 60px -32px rgba(65, 45, 20, 0.35);
   --shadow-soft: 0 14px 34px -24px rgba(65, 45, 20, 0.35);
   --shadow-tab: 3px 3px 0 var(--ink);
@@ -100,8 +48,8 @@
   --radius-lg: 22px;
   --radius-xl: 32px;
   --sidebar-w: 268px;
-  --font-display: 'Fraunces', 'Iowan Old Style', Georgia, 'Times New Roman', serif;
-  --font-body: 'Instrument Sans', 'Inter', 'Helvetica Neue', Arial, sans-serif;
+  --font-display: 'Bricolage Grotesque', 'Trebuchet MS', 'Segoe UI', Arial, sans-serif;
+  --font-body: 'Instrument Sans', 'Segoe UI', 'Helvetica Neue', Arial, sans-serif;
   --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
   --grain: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.86' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='180' height='180' filter='url(%23n)' opacity='0.032'/%3E%3C/svg%3E");
 }
@@ -722,13 +670,13 @@ button { cursor: pointer; }
 .pill-marigold {
   background: var(--marigold-soft);
   border-color: rgba(185, 122, 22, 0.28);
-  color: #7A4E0C;
+  color: var(--gold);
 }
 .pill-muted { background: var(--paper-deep); color: var(--ink-soft); }
 .pill-risk {
   background: var(--vermilion-soft);
   border-color: rgba(194, 76, 47, 0.26);
-  color: #8F2F18;
+  color: var(--vermilion);
 }
 
 .stamp {
@@ -1107,13 +1055,13 @@ button { cursor: pointer; }
   line-height: 1.4;
   transition: border-color 160ms var(--ease), box-shadow 160ms var(--ease), background-color 160ms var(--ease);
 }
-.input::placeholder { color: #A99C8B; }
-.input:hover { border-color: #C9BAA2; }
+.input::placeholder { color: var(--pencil); }
+.input:hover { border-color: var(--rule-strong); }
 .input:focus {
-  outline: none;
+  outline: 2px solid transparent;
   border-color: var(--pine);
   box-shadow: 0 0 0 3px rgba(231, 144, 46, 0.42);
-  background: #FFFEFB;
+  background: var(--sheet);
 }
 select.input {
   appearance: none;
@@ -1152,9 +1100,9 @@ textarea.input { min-height: 90px; resize: vertical; }
   line-height: 1.4;
   appearance: none;
   box-shadow: none !important;
-  outline: none;
+  outline: 2px solid transparent;
 }
-.affix input::placeholder { color: #A99C8B; }
+.affix input::placeholder { color: var(--pencil); }
 .affix-tag {
   display: inline-flex;
   align-items: center;
@@ -1189,7 +1137,7 @@ textarea.input { min-height: 90px; resize: vertical; }
   cursor: pointer;
   transition: border-color 160ms var(--ease), background-color 160ms var(--ease), box-shadow 160ms var(--ease);
 }
-.choice:hover { border-color: #BEAD94; background: #FFFEFB; }
+.choice:hover { border-color: var(--ink); background: var(--sheet); }
 .choice input {
   margin: 3px 0 0;
   width: 15px;
@@ -1214,7 +1162,7 @@ textarea.input { min-height: 90px; resize: vertical; }
   border: 1px solid rgba(194, 76, 47, 0.32);
   border-radius: var(--radius-sm);
   background: var(--vermilion-soft);
-  color: #7F2C17;
+  color: var(--carbon);
   font-size: 13px;
   font-weight: 600;
 }
@@ -1234,7 +1182,7 @@ textarea.input { min-height: 90px; resize: vertical; }
   border-radius: var(--radius-sm);
   border: 1px solid var(--ink);
   background: var(--pine);
-  color: #F8EFE0;
+  color: var(--canvas);
   font-family: ui-monospace, 'SFMono-Regular', Menlo, monospace;
   font-size: 11.5px;
   line-height: 1.65;
@@ -1488,7 +1436,7 @@ textarea.input { min-height: 90px; resize: vertical; }
 .card-pine .metric-grid dt { color: rgba(255, 253, 247, 0.65); }
 .card-pine .metric-grid dd { color: var(--paper); }
 .card-pine .metric-grid dd.credit { color: var(--marigold-soft); }
-.card-pine .metric-grid dd.negative { color: #FFB9A6; }
+.card-pine .metric-grid dd.negative { color: var(--flimsy); }
 .card-pine .hint { color: rgba(255, 253, 247, 0.65); }
 
 .weight-list { display: flex; flex-direction: column; gap: 10px; margin-top: 8px; }
@@ -1601,7 +1549,7 @@ textarea.input { min-height: 90px; resize: vertical; }
   background: var(--paper-deep);
 }
 .segment-card:nth-child(3n + 1) { background: var(--pine-wash); border-color: rgba(18, 62, 43, 0.18); }
-.segment-card:nth-child(3n + 2) { background: #FCF3E1; border-color: rgba(185, 122, 22, 0.22); }
+.segment-card:nth-child(3n + 2) { background: rgba(243, 199, 194, 0.35); border-color: rgba(20, 26, 51, 0.14); }
 .segment-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 6px; }
 .segment-head strong { font-family: var(--font-display); font-size: 19px; font-weight: 600; letter-spacing: -0.015em; }
 .segment-card .caption { min-height: 40px; }
@@ -1631,7 +1579,7 @@ textarea.input { min-height: 90px; resize: vertical; }
 /* ==========================================================================
    Customers, win-back, retailer links
    ========================================================================== */
-.receipt-card { border-style: dashed; border-color: #BCA98F; background: #FFFCF4; }
+.receipt-card { border-style: dashed; border-color: var(--rule-strong); background: var(--sheet); }
 .receipt-card::before, .receipt-card::after {
   content: '';
   position: absolute;
@@ -1655,7 +1603,7 @@ textarea.input { min-height: 90px; resize: vertical; }
   border-radius: var(--radius-md);
   background: var(--paper-deep);
 }
-.flag:nth-child(odd) { background: #FCF3E1; border-color: rgba(185, 122, 22, 0.22); }
+.flag:nth-child(odd) { background: rgba(243, 199, 194, 0.3); border-color: rgba(20, 26, 51, 0.14); }
 .flag-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; margin-bottom: 6px; }
 .flag-who { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1 1 auto; }
 .flag-who strong, .flag-who span { overflow-wrap: anywhere; }
@@ -1688,7 +1636,7 @@ textarea.input { min-height: 90px; resize: vertical; }
   background: var(--paper-deep);
 }
 .partner-card:nth-child(3n + 1) { background: var(--pine-wash); border-color: rgba(18, 62, 43, 0.18); }
-.partner-card:nth-child(3n + 2) { background: #FCF3E1; border-color: rgba(185, 122, 22, 0.22); }
+.partner-card:nth-child(3n + 2) { background: rgba(243, 199, 194, 0.3); border-color: rgba(20, 26, 51, 0.14); }
 .partner-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
 .partner-name { font-family: var(--font-display); font-size: 20px; font-weight: 600; letter-spacing: -0.02em; line-height: 1.1; }
 .partner-meta { margin-top: 3px; font-size: 12px; color: var(--ink-soft); }
@@ -2366,7 +2314,7 @@ textarea.input { min-height: 90px; resize: vertical; }
   border-color: var(--ink);
   color: var(--paper);
 }
-.site-band-trust { background-color: #F1E8DA; }
+.site-band-trust { background-color: var(--canvas); }
 .site-section-head { max-width: 780px; margin-bottom: 38px; }
 .site-h2 {
   font-family: var(--font-display);

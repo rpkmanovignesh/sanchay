@@ -1,8 +1,56 @@
 use std::env;
 
+/// Which front door this deployment serves. Sanchay is split into two sites:
+/// the consumer wallet/shop site and the brand + retailer partner site.
+/// `All` serves both on one host (partner site at `/partners`); `Consumer`
+/// and `Partners` isolate each site for separate deployments that share the
+/// same database, with cross-site links driven by the `*_SITE_URL` values.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Site {
+    All,
+    Consumer,
+    Partners,
+}
+
+impl Site {
+    pub fn from_env() -> Self {
+        match env::var("SANCHAY_SITE")
+            .unwrap_or_default()
+            .trim()
+            .to_ascii_lowercase()
+            .as_str()
+        {
+            "consumer" | "customer" | "wallet" => Site::Consumer,
+            "partners" | "partner" | "brand" | "retailer" => Site::Partners,
+            _ => Site::All,
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Site::All => "all",
+            Site::Consumer => "consumer",
+            Site::Partners => "partners",
+        }
+    }
+}
+
+fn ensure_leading_slash(path: &str) -> String {
+    if path.starts_with('/') {
+        path.to_string()
+    } else {
+        format!("/{path}")
+    }
+}
+
 /// Runtime configuration, loaded from environment variables (see `.env.example`).
 #[derive(Clone, Debug)]
 pub struct Config {
+    pub site: Site,
+    /// Absolute origin of the consumer site used for cross-site links/redirects.
+    pub consumer_site_url: String,
+    /// Absolute origin of the brand + retailer site used for cross-site links/redirects.
+    pub partner_site_url: String,
     pub database_url: String,
     pub bind_addr: String,
     pub platform_fee_bps: i64,
@@ -35,6 +83,58 @@ pub struct Config {
 }
 
 impl Config {
+    /// Root URL of the brand + retailer site: the configured partner site when
+    /// split, otherwise the partner landing on this host (`/partners` in `All`,
+    /// `/` when this deployment *is* the partner site).
+    pub fn partner_home(&self) -> String {
+        if !self.partner_site_url.is_empty() {
+            self.partner_site_url.clone()
+        } else if self.site == Site::Partners {
+            "/".to_string()
+        } else {
+            "/partners".to_string()
+        }
+    }
+
+    /// Root URL of the consumer site: the configured consumer site when split,
+    /// otherwise `/` on this host.
+    pub fn consumer_home(&self) -> String {
+        if !self.consumer_site_url.is_empty() {
+            self.consumer_site_url.clone()
+        } else {
+            "/".to_string()
+        }
+    }
+
+    /// Absolute (when split) or root-relative link to a partner route. Partner
+    /// routes always live at the root of the partner site.
+    pub fn partner_link(&self, path: &str) -> String {
+        if self.partner_site_url.is_empty() {
+            path.to_string()
+        } else {
+            format!("{}{}", self.partner_site_url, ensure_leading_slash(path))
+        }
+    }
+
+    /// Absolute (when split) or root-relative link to a consumer route.
+    pub fn consumer_link(&self, path: &str) -> String {
+        if self.consumer_site_url.is_empty() {
+            path.to_string()
+        } else {
+            format!("{}{}", self.consumer_site_url, ensure_leading_slash(path))
+        }
+    }
+
+    /// Whether this deployment serves consumer routes.
+    pub fn serves_consumer(&self) -> bool {
+        matches!(self.site, Site::All | Site::Consumer)
+    }
+
+    /// Whether this deployment serves brand + retailer routes.
+    pub fn serves_partners(&self) -> bool {
+        matches!(self.site, Site::All | Site::Partners)
+    }
+
     pub fn google_configured(&self) -> bool {
         !self.google_client_id.trim().is_empty() && !self.google_client_secret.trim().is_empty()
     }
@@ -62,6 +162,17 @@ impl Config {
             String::new()
         };
         Self {
+            site: Site::from_env(),
+            consumer_site_url: env::var("CONSUMER_SITE_URL")
+                .unwrap_or_default()
+                .trim()
+                .trim_end_matches('/')
+                .to_string(),
+            partner_site_url: env::var("PARTNER_SITE_URL")
+                .unwrap_or_default()
+                .trim()
+                .trim_end_matches('/')
+                .to_string(),
             google_client_id: env::var("GOOGLE_CLIENT_ID")
                 .unwrap_or_default()
                 .trim()

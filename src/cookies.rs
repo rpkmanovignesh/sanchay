@@ -4,6 +4,10 @@ use axum::http::{header, HeaderMap, HeaderValue};
 use axum::response::{Html, IntoResponse, Redirect, Response};
 
 pub const SESSION_COOKIE: &str = "sanchay_session";
+/// Brand and retailer desks use a separate cookie name so a consumer session
+/// never doubles as a partner session on a shared host. On separate hosts the
+/// cookies are host-only and never cross origins either way.
+pub const PARTNER_SESSION_COOKIE: &str = "sanchay_partner_session";
 pub const FLASH_COOKIE: &str = "sanchay_flash";
 
 pub fn get_cookie(headers: &HeaderMap, name: &str) -> Option<String> {
@@ -88,6 +92,17 @@ pub fn cookie_for(session_token: &str, max_age_secs: i64, secure: bool) -> Heade
     set_cookie_header(SESSION_COOKIE, session_token, max_age_secs, secure)
 }
 
+/// Partner (brand + retailer) session cookie, kept apart from the consumer one.
+pub fn partner_cookie_for(session_token: &str, max_age_secs: i64, secure: bool) -> HeaderValue {
+    set_cookie_header(PARTNER_SESSION_COOKIE, session_token, max_age_secs, secure)
+}
+
+/// Both cookies a session can live in, newest first. Used when reading a
+/// request and when clearing credentials on logout.
+pub fn session_cookie_names() -> [&'static str; 2] {
+    [SESSION_COOKIE, PARTNER_SESSION_COOKIE]
+}
+
 /// 303 redirect that carries a one-time flash message to the next page.
 pub fn redirect_with_flash(location: &str, message: &str, secure: bool) -> Response {
     let mut res = Redirect::to(location).into_response();
@@ -120,9 +135,11 @@ pub fn render<M: askama::Template>(headers: &HeaderMap, template: M) -> Response
     }
 }
 
-/// 303 redirect to a page with a cleared session cookie.
+/// 303 redirect to a page with both session cookies cleared.
 pub fn logout_redirect(location: &str, secure: bool) -> Response {
     let mut res = Redirect::to(location).into_response();
-    append_set_cookie(&mut res, clear_cookie_header(SESSION_COOKIE, secure));
+    for name in session_cookie_names() {
+        append_set_cookie(&mut res, clear_cookie_header(name, secure));
+    }
     res
 }

@@ -13,6 +13,7 @@ use serde::Deserialize;
 
 use super::{AppError, CustomerUser};
 use crate::auth;
+use crate::config::Site;
 use crate::cookies;
 use crate::ledger;
 use crate::models::Customer;
@@ -65,6 +66,9 @@ struct CustomerAuthPage {
     is_verify: bool,
     google_ready: bool,
     sms_ready: bool,
+    home: String,
+    brand_login: String,
+    retailer_login: String,
 }
 
 struct AuthView {
@@ -106,6 +110,9 @@ fn customer_auth(state: &AppState, headers: &HeaderMap, view: AuthView) -> Respo
         phone_value: view.phone_value,
         google_ready: state.cfg.google_configured(),
         sms_ready: !state.cfg.dev_otp_code.is_empty() || state.cfg.twilio_configured(),
+        home: state.cfg.consumer_home(),
+        brand_login: state.cfg.partner_link("/brand/login"),
+        retailer_login: state.cfg.partner_link("/retailer/login"),
     };
     cookies::render(headers, page)
 }
@@ -369,6 +376,22 @@ async fn google_start(
         Some("retailer") => "retailer",
         _ => "customer",
     };
+    // On a split deployment each front door only starts sign-in for its own
+    // audience; the other audience is sent to its own site.
+    match (state.cfg.site, portal) {
+        (Site::Consumer, "brand") => {
+            return Ok(Redirect::temporary(&state.cfg.partner_link("/brand/login")).into_response());
+        }
+        (Site::Consumer, "retailer") => {
+            return Ok(
+                Redirect::temporary(&state.cfg.partner_link("/retailer/login")).into_response(),
+            );
+        }
+        (Site::Partners, "customer") => {
+            return Ok(Redirect::temporary(&state.cfg.consumer_link("/login")).into_response());
+        }
+        _ => {}
+    }
     if !state.cfg.google_configured() {
         return Ok(cookies::redirect_with_flash(
             portal_login_path(portal),
@@ -602,14 +625,20 @@ async fn google_callback(
 
     let token = auth::create_session(&state.pool, kind, id, state.cfg.session_days).await?;
     let mut res = cookies::redirect_with_flash(target, &message, state.cfg.cookie_secure);
-    cookies::append_set_cookie(
-        &mut res,
+    let session_cookie = if matches!(kind, "brand" | "retailer") {
+        cookies::partner_cookie_for(
+            &token,
+            state.cfg.session_days * DAY,
+            state.cfg.cookie_secure,
+        )
+    } else {
         cookies::cookie_for(
             &token,
             state.cfg.session_days * DAY,
             state.cfg.cookie_secure,
-        ),
-    );
+        )
+    };
+    cookies::append_set_cookie(&mut res, session_cookie);
     clear_oauth_cookie(&mut res, state.cfg.cookie_secure);
     Ok(res)
 }

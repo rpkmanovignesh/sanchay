@@ -16,6 +16,7 @@ use super::{AppError, BrandUser};
 use crate::audit;
 use crate::auth;
 use crate::churn::GapRuleModel;
+use crate::config::Config;
 use crate::cookies;
 use crate::intelligence;
 use crate::models::{Brand, Product, RewardRule};
@@ -68,9 +69,12 @@ struct BrandAuthPage {
     name_value: String,
     email_value: String,
     google_ready: bool,
+    home: String,
+    customer_login: String,
 }
 
 fn brand_auth(
+    cfg: &Config,
     is_login: bool,
     headers: &HeaderMap,
     error: Option<String>,
@@ -88,6 +92,8 @@ fn brand_auth(
         name_value,
         email_value,
         google_ready,
+        home: cfg.partner_home(),
+        customer_login: cfg.consumer_link("/login"),
     };
     cookies::render(headers, page)
 }
@@ -95,6 +101,7 @@ fn brand_auth(
 async fn login_page(State(state): State<AppState>, headers: HeaderMap) -> Response {
     let google_ready = state.cfg.google_configured();
     brand_auth(
+        &state.cfg,
         true,
         &headers,
         None,
@@ -107,6 +114,7 @@ async fn login_page(State(state): State<AppState>, headers: HeaderMap) -> Respon
 async fn register_page(State(state): State<AppState>, headers: HeaderMap) -> Response {
     let google_ready = state.cfg.google_configured();
     brand_auth(
+        &state.cfg,
         false,
         &headers,
         None,
@@ -142,6 +150,7 @@ async fn login_submit(
     if state.limiter.hit(&guard_key, 5, 900).is_err() {
         let google_ready = state.cfg.google_configured();
         return Ok(brand_auth(
+            &state.cfg,
             true,
             &headers,
             Some("Too many sign-in attempts. Please wait a few minutes and try again.".to_string()),
@@ -169,7 +178,7 @@ async fn login_submit(
             let mut res = Redirect::to("/brand").into_response();
             cookies::append_set_cookie(
                 &mut res,
-                cookies::cookie_for(
+                cookies::partner_cookie_for(
                     &token,
                     state.cfg.session_days * DAY,
                     state.cfg.cookie_secure,
@@ -183,6 +192,7 @@ async fn login_submit(
 
     let google_ready = state.cfg.google_configured();
     Ok(brand_auth(
+        &state.cfg,
         true,
         &headers,
         Some("That email and password don't match a brand account.".to_string()),
@@ -225,6 +235,7 @@ async fn register_submit(
     if !problems.is_empty() {
         let google_ready = state.cfg.google_configured();
         return Ok(brand_auth(
+            &state.cfg,
             false,
             &headers,
             Some(problems.join(" ")),
@@ -296,7 +307,7 @@ async fn register_submit(
     );
     cookies::append_set_cookie(
         &mut res,
-        cookies::cookie_for(
+        cookies::partner_cookie_for(
             &token,
             state.cfg.session_days * DAY,
             state.cfg.cookie_secure,
@@ -981,7 +992,7 @@ async fn change_password_submit(
             );
             cookies::append_set_cookie(
                 &mut res,
-                cookies::cookie_for(
+                cookies::partner_cookie_for(
                     &token,
                     state.cfg.session_days * DAY,
                     state.cfg.cookie_secure,
@@ -1367,6 +1378,9 @@ struct WinbackPage {
     margin_pct: String,
     flags: Vec<FlagRow>,
     has_flags: bool,
+    flags_total: i64,
+    flags_shown: usize,
+    has_more_flags: bool,
     sent: Vec<SentRow>,
     has_sent: bool,
     policy_algorithm: String,
@@ -1437,7 +1451,8 @@ async fn winback_page(
         "SELECT f.customer_id, f.risk_score, f.reason, f.median_gap_days, f.days_since_last, f.flagged_at, c.name, c.email
          FROM overdue_flags f JOIN customers c ON c.id = f.customer_id
          WHERE f.brand_id = ?
-         ORDER BY f.risk_score DESC, f.days_since_last DESC",
+         ORDER BY f.risk_score DESC, f.days_since_last DESC
+         LIMIT 6",
     )
     .bind(brand.id)
     .fetch_all(&mut *conn)
@@ -1551,6 +1566,14 @@ async fn winback_page(
         });
     }
 
+    let flags_total: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM overdue_flags WHERE brand_id = ?")
+            .bind(brand.id)
+            .fetch_one(&mut *conn)
+            .await?;
+    let flags_shown: usize = flags.len();
+    let has_more_flags = flags_total > flags_shown as i64;
+
     let sent_rows: Vec<(i64, String, String, i64)> = sqlx::query_as(
         "SELECT w.created_at, c.name, c.email, l.amount_paise
          FROM winbacks w
@@ -1594,6 +1617,9 @@ async fn winback_page(
         margin_pct: format!("{:.0}", state.cfg.churn_margin_pct),
         has_flags: !flags.is_empty(),
         flags,
+        flags_total,
+        flags_shown,
+        has_more_flags,
         has_sent: !sent_list.is_empty(),
         sent: sent_list,
         policy_algorithm: policy.algorithm.replace('_', " "),
@@ -1603,7 +1629,11 @@ async fn winback_page(
         policy_reactivated: policy.outcomes_reactivated,
         policy_success: format!("{:.1}%", policy.empirical_success_pct),
         policy_uplift: format!("{:.2}×", policy.uplift_odds),
-        policy_elasticity: format!("{:.2}", policy.reward_elasticity),
+        policy_elasticity: if policy.reward_elasticity_learned {
+            format!("{:.2} (learned, shrunk)", policy.reward_elasticity)
+        } else {
+            format!("{:.2} (prior)", policy.reward_elasticity)
+        },
         policy_fallback: policy.fallback,
         cooldown_days: policy.cooldown_days,
         max_per_180_days: policy.max_per_180_days,
@@ -1626,9 +1656,11 @@ async fn winback_run(
 ) -> Result<Response, AppError> {
     let now = now_ts();
     let model = GapRuleModel::new(state.cfg.churn_margin_pct);
-    // Runs across every brand (what the daily job does); the message below only
-    // reports this brand's own outcome.
-    let _ = winback::run_winback_check_hybrid(&state.pool, &state.cfg, &model, now).await?;
+    // Brand-scoped: a brand's manual sweep never touches another brand's
+    // relationships or issues another brand's rewards.
+    let _ =
+        winback::run_winback_check_hybrid_for_brand(&state.pool, &state.cfg, &model, brand.id, now)
+            .await?;
 
     let mut conn = state.pool.acquire().await?;
     let overdue: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM overdue_flags WHERE brand_id = ?")

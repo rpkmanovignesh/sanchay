@@ -26,6 +26,9 @@ impl Env {
         let url = format!("sqlite://{}/test.db", dir.path().display());
         let pool = db::connect(&url).await.expect("connect + migrate");
         let cfg = Config {
+            site: sanchay::config::Site::All,
+            consumer_site_url: String::new(),
+            partner_site_url: String::new(),
             database_url: url,
             bind_addr: "127.0.0.1:0".to_string(),
             platform_fee_bps: 1000,
@@ -2073,4 +2076,195 @@ async fn ml_budget_plan_flags_low_and_high_budgets_with_exact_recommendations() 
         brand_row.winback_paise,
         low_report.budget_plan.recommended_winback_paise
     );
+}
+
+#[tokio::test]
+async fn winback_check_for_one_brand_never_touches_another_brand() {
+    let env = Env::new().await;
+    let brand_a = env
+        .brand(
+            "Brand A",
+            Some(("percent", 500)),
+            Some((400_000, 30_000)),
+            5_000,
+            90,
+        )
+        .await;
+    let brand_b = env
+        .brand(
+            "Brand B",
+            Some(("percent", 500)),
+            Some((400_000, 30_000)),
+            5_000,
+            90,
+        )
+        .await;
+    let customer = env.customer("Shared Buyer").await;
+    let product_a = env.product(brand_a, "A Product", 125_000).await;
+    let product_b = env.product(brand_b, "B Product", 125_000).await;
+
+    // The same customer is overdue with both brands at the same time.
+    for ago in [70, 58, 46, 34] {
+        env.raw_purchase(customer, brand_a, product_a, 125_000, NOW - ago * DAY)
+            .await;
+        env.raw_purchase(customer, brand_b, product_b, 125_000, NOW - ago * DAY)
+            .await;
+    }
+
+    let model = GapRuleModel::new(env.cfg.churn_margin_pct);
+    let summary =
+        winback::run_winback_check_hybrid_for_brand(&env.pool, &env.cfg, &model, brand_a, NOW)
+            .await
+            .unwrap();
+
+    // Only brand A's relationship was even examined.
+    assert_eq!(summary.pairs_checked, 1);
+    assert_eq!(summary.overdue, 1);
+    let flags_a: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM overdue_flags WHERE customer_id = ? AND brand_id = ?",
+    )
+    .bind(customer)
+    .bind(brand_a)
+    .fetch_one(&env.pool)
+    .await
+    .unwrap();
+    let flags_b: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM overdue_flags WHERE customer_id = ? AND brand_id = ?",
+    )
+    .bind(customer)
+    .bind(brand_b)
+    .fetch_one(&env.pool)
+    .await
+    .unwrap();
+    let winbacks_b: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM winbacks WHERE customer_id = ? AND brand_id = ?")
+            .bind(customer)
+            .bind(brand_b)
+            .fetch_one(&env.pool)
+            .await
+            .unwrap();
+    assert_eq!(flags_a, 1);
+    assert_eq!(flags_b, 0);
+    assert_eq!(winbacks_b, 0);
+    assert_eq!(env.balance(customer, brand_b).await, 0);
+
+    // Running brand B's sweep later only touches brand B and does not duplicate A.
+    let winbacks_a_before: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM winbacks WHERE customer_id = ? AND brand_id = ?")
+            .bind(customer)
+            .bind(brand_a)
+            .fetch_one(&env.pool)
+            .await
+            .unwrap();
+    let summary_b =
+        winback::run_winback_check_hybrid_for_brand(&env.pool, &env.cfg, &model, brand_b, NOW + 60)
+            .await
+            .unwrap();
+    assert_eq!(summary_b.pairs_checked, 1);
+    let flags_b_after: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM overdue_flags WHERE customer_id = ? AND brand_id = ?",
+    )
+    .bind(customer)
+    .bind(brand_b)
+    .fetch_one(&env.pool)
+    .await
+    .unwrap();
+    let winbacks_a_after: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM winbacks WHERE customer_id = ? AND brand_id = ?")
+            .bind(customer)
+            .bind(brand_a)
+            .fetch_one(&env.pool)
+            .await
+            .unwrap();
+    assert_eq!(flags_b_after, 1);
+    assert_eq!(winbacks_a_after, winbacks_a_before);
+}
+
+#[tokio::test]
+async fn ml_models_retrain_when_stale_and_report_honest_metrics() {
+    let env = Env::new().await;
+    let brand = env
+        .brand(
+            "Stale Check",
+            Some(("percent", 1000)),
+            Some((6_000_000, 400_000)),
+            7_500,
+            180,
+        )
+        .await;
+    let product = env.product(brand, "Weekly Blend", 90_000).await;
+    let customer = env.customer("Weekly Buyer").await;
+
+    // 12 weekly purchases so the weekly response model has real history.
+    for w in 0..12i64 {
+        let amount = 90_000 + (w % 4) * 20_000;
+        env.raw_purchase(customer, brand, product, amount, NOW - (w * 7 + 1) * DAY)
+            .await;
+    }
+
+    let churn = intelligence::ensure_model(&env.pool, brand, NOW)
+        .await
+        .unwrap();
+    let again = intelligence::ensure_model(&env.pool, brand, NOW + 60)
+        .await
+        .unwrap();
+    assert_eq!(again.version, churn.version, "fresh model should be reused");
+    let stale = intelligence::ensure_model(&env.pool, brand, NOW + 2 * DAY)
+        .await
+        .unwrap();
+    assert_eq!(
+        stale.version,
+        churn.version + 1,
+        "stale model should retrain after the freshness window"
+    );
+
+    let response = intelligence::ensure_response_model(&env.pool, brand, NOW)
+        .await
+        .unwrap();
+    assert!(response.weeks >= 12);
+    assert!(response.samples >= 10, "samples: {}", response.samples);
+    assert_eq!(response.evaluation, "time_ordered_holdout");
+    assert!(!response.fallback);
+    assert!(response.reward_elasticity >= 0.0 && response.reward_elasticity <= 1.2);
+    assert!(response.mae_paise >= 0);
+    assert!(response.mape_pct.is_finite() && response.mape_pct >= 0.0);
+    assert!(response.r2.is_finite() && response.r2 <= 1.0);
+    let same = intelligence::ensure_response_model(&env.pool, brand, NOW + 60)
+        .await
+        .unwrap();
+    assert_eq!(same.version, response.version);
+    let retrained = intelligence::ensure_response_model(&env.pool, brand, NOW + 2 * DAY)
+        .await
+        .unwrap();
+    assert_eq!(retrained.version, response.version + 1);
+
+    let winback = intelligence::ensure_winback_model(&env.pool, brand, NOW)
+        .await
+        .unwrap();
+    assert!(winback.fallback, "no observed win-back outcomes yet");
+    assert!((winback.reward_elasticity - response.reward_elasticity).abs() < 1e-9);
+    let same_winback = intelligence::ensure_winback_model(&env.pool, brand, NOW + 60)
+        .await
+        .unwrap();
+    assert_eq!(same_winback.version, winback.version);
+    let stale_winback = intelligence::ensure_winback_model(&env.pool, brand, NOW + 2 * DAY)
+        .await
+        .unwrap();
+    assert_eq!(stale_winback.version, winback.version + 1);
+
+    // Fewer than 4 weeks honestly falls back rather than inventing a backtest.
+    let thin_brand = env
+        .brand("Thin History", Some(("percent", 1000)), None, 5_000, 90)
+        .await;
+    let thin_product = env.product(thin_brand, "Sample", 50_000).await;
+    let thin_customer = env.customer("Thin Buyer").await;
+    env.raw_purchase(thin_customer, thin_brand, thin_product, 50_000, NOW - DAY)
+        .await;
+    let thin = intelligence::ensure_response_model(&env.pool, thin_brand, NOW)
+        .await
+        .unwrap();
+    assert!(thin.fallback);
+    assert_ne!(thin.evaluation, "time_ordered_holdout");
+    assert_eq!(thin.reward_elasticity, 0.30);
+    assert!(!thin.reward_elasticity_learned);
 }

@@ -27,6 +27,9 @@ impl TestApp {
         let url = format!("sqlite://{}/security.db", dir.path().display());
         let pool = db::connect(&url).await.expect("connect + migrate");
         let mut cfg = Config {
+            site: sanchay::config::Site::All,
+            consumer_site_url: String::new(),
+            partner_site_url: String::new(),
             database_url: url,
             bind_addr: "127.0.0.1:0".to_string(),
             platform_fee_bps: 1000,
@@ -638,7 +641,28 @@ async fn login_lockout_and_registration_validation() {
 async fn public_landing_page_and_embedded_static_assets() {
     let app = TestApp::new().await;
 
+    // The consumer site lives at `/`; the partner site (brand + retailer) lives
+    // at `/partners` in shared-host mode.
     let (status, headers, body) = app.send_raw(Method::GET, "/", &[], None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(headers["content-type"], "text/html; charset=utf-8");
+    let html = String::from_utf8_lossy(&body);
+    assert!(html.contains("Every reward, in your name."));
+    assert!(html.contains("Customer copy"));
+    assert!(html.contains("Open your wallet"));
+    assert!(html.contains("href=\"/login\""));
+    assert!(html.contains("href=\"/register\""));
+    assert!(html.contains("href=\"/partners\""));
+    assert!(html.contains("/static/sanchay.js?v=5"));
+    assert!(html.contains("/static/theme.css?v=3"));
+    assert!(html.contains("/static/firebase.js?v=1"));
+    assert!(html.contains("class=\"docket\""));
+    assert!(html.contains("class=\"reward-slip slip-flimsy\""));
+    assert!(html.contains("class=\"slip-back\""));
+    assert!(!html.contains("<canvas"));
+    assert!(!html.contains("style=\""));
+
+    let (status, headers, body) = app.send_raw(Method::GET, "/partners", &[], None).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(headers["content-type"], "text/html; charset=utf-8");
     let html = String::from_utf8_lossy(&body);
@@ -650,9 +674,10 @@ async fn public_landing_page_and_embedded_static_assets() {
     assert!(html.contains("href=\"/retailer/login\""));
     assert!(html.contains("href=\"/retailer/register\""));
     assert!(html.contains("href=\"/login\""));
+    assert!(html.contains("href=\"/register\""));
     assert!(html.contains("/api/v1/security/pqc"));
-    assert!(html.contains("/static/sanchay.js?v=4"));
-    assert!(html.contains("/static/theme.css?v=2"));
+    assert!(html.contains("/static/sanchay.js?v=5"));
+    assert!(html.contains("/static/theme.css?v=3"));
     assert!(html.contains("/static/firebase.js?v=1"));
     assert!(html.contains("class=\"docket\""));
     assert!(html.contains("class=\"reward-slip\""));
@@ -692,9 +717,12 @@ async fn public_landing_page_and_embedded_static_assets() {
     assert_eq!(headers["content-type"], "text/javascript; charset=utf-8");
     assert_eq!(headers["cache-control"], "public, max-age=3600");
     let js = String::from_utf8_lossy(&js);
-    assert!(js.contains("constellation"));
-    assert!(js.contains("getContext('webgl'"));
-    assert!(js.contains("prefers-reduced-motion"));
+    assert!(js.contains("[data-filter-input]"));
+    assert!(js.contains("[data-filter-empty]"));
+    assert!(!js.contains("webgl"));
+    assert!(!js.contains("constellation"));
+    assert!(!css.contains("#171512"));
+    assert!(!css.contains("#F6EFE3"));
 
     let (status, headers, firebase_js) = app
         .send_raw(Method::GET, "/static/firebase.js", &[], None)
@@ -750,11 +778,11 @@ async fn public_landing_page_and_embedded_static_assets() {
 
     let (status, headers, _) = app.send_raw(Method::GET, "/manufacturers", &[], None).await;
     assert_eq!(status, StatusCode::SEE_OTHER);
-    assert_eq!(headers["location"], "/#manufacturers");
+    assert_eq!(headers["location"], "/partners#manufacturers");
 
     let (status, headers, _) = app.send_raw(Method::GET, "/retailers", &[], None).await;
     assert_eq!(status, StatusCode::SEE_OTHER);
-    assert_eq!(headers["location"], "/#retailers");
+    assert_eq!(headers["location"], "/partners#retailers");
 }
 
 #[tokio::test]
@@ -1002,7 +1030,7 @@ async fn production_readiness_intelligence_admin_api_and_password_change() {
         sanchay::cookies::percent_encode("ManufacturerPass9!"),
         sanchay::cookies::percent_encode("NewBrandPass9")
     );
-    let cookie = format!("sanchay_session={token}");
+    let cookie = format!("sanchay_partner_session={token}");
     let (status, headers, _) = app
         .send_raw(
             Method::POST,
@@ -1025,7 +1053,7 @@ async fn production_readiness_intelligence_admin_api_and_password_change() {
         .collect();
     assert!(set_cookies
         .iter()
-        .any(|c| c.starts_with("sanchay_session=s_")));
+        .any(|c| c.starts_with("sanchay_partner_session=s_")));
 
     let old_auth = format!("Bearer {token}");
     let (status, _, _) = app
@@ -1115,7 +1143,7 @@ async fn brand_dashboard_intelligence_pages_and_exports_render() {
         .await;
     assert_eq!(status, StatusCode::CREATED, "purchase: {purchase}");
 
-    let cookie = format!("sanchay_session={token}");
+    let cookie = format!("sanchay_partner_session={token}");
     let cookie_header = ("cookie", cookie.as_str());
     for (path, marker) in [
         ("/brand", "Brand desk"),
@@ -1444,4 +1472,121 @@ async fn google_buttons_show_only_when_oauth_is_configured() {
             .await
             .unwrap();
     assert!(consumed.is_none());
+}
+
+#[tokio::test]
+async fn site_split_isolates_consumer_and_partner_surfaces() {
+    use sanchay::config::Site;
+
+    // Consumer deployment: only wallet/shop/auth routes are served locally.
+    let consumer = TestApp::with_config(|cfg| {
+        cfg.site = Site::Consumer;
+        cfg.consumer_site_url = "https://app.sanchay.test".to_string();
+        cfg.partner_site_url = "https://partners.sanchay.test".to_string();
+    })
+    .await;
+
+    let (status, _, body) = consumer.send_raw(Method::GET, "/", &[], None).await;
+    assert_eq!(status, StatusCode::OK);
+    let html = String::from_utf8_lossy(&body);
+    assert!(html.contains("Every reward, in your name."));
+    assert!(html.contains("https://partners.sanchay.test/brand/login"));
+    assert!(html.contains("https://partners.sanchay.test/retailer/login"));
+
+    let (status, _, body) = consumer.send_raw(Method::GET, "/login", &[], None).await;
+    assert_eq!(status, StatusCode::OK);
+    let html = String::from_utf8_lossy(&body);
+    assert!(html.contains("Customer entry"));
+    assert!(html.contains("https://partners.sanchay.test/brand/login"));
+    assert!(html.contains("https://partners.sanchay.test/retailer/login"));
+
+    // Partner routes on the consumer site redirect browsers to the partner site.
+    let (status, headers, _) = consumer
+        .send_raw(Method::GET, "/brand/login", &[], None)
+        .await;
+    assert_eq!(status, StatusCode::TEMPORARY_REDIRECT);
+    assert_eq!(
+        headers["location"],
+        "https://partners.sanchay.test/brand/login"
+    );
+    let (status, headers, _) = consumer.send_raw(Method::GET, "/partners", &[], None).await;
+    assert_eq!(status, StatusCode::TEMPORARY_REDIRECT);
+    assert_eq!(headers["location"], "https://partners.sanchay.test");
+    // Partner APIs are not exposed on the consumer origin.
+    let (status, _, body) = consumer
+        .send_json(Method::GET, "/api/v1/manufacturer/me", &[], None)
+        .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(body["error"], "not_found");
+    let (status, _, body) = consumer
+        .send_json(Method::GET, "/api/v1/retailer/me", &[], None)
+        .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(body["error"], "not_found");
+
+    // Consumer routes still work (unauthenticated wallet redirects to login).
+    let (status, headers, _) = consumer.send_raw(Method::GET, "/wallet", &[], None).await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    assert_eq!(headers["location"], "/login");
+    let (status, _, _) = consumer.send_raw(Method::GET, "/shop", &[], None).await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+
+    // Partner deployment: brand/retailer routes served locally, consumer routes
+    // redirect to the consumer site and consumer APIs are absent.
+    let partner = TestApp::with_config(|cfg| {
+        cfg.site = Site::Partners;
+        cfg.consumer_site_url = "https://app.sanchay.test".to_string();
+        cfg.partner_site_url = "https://partners.sanchay.test".to_string();
+    })
+    .await;
+
+    let (status, _, body) = partner.send_raw(Method::GET, "/", &[], None).await;
+    assert_eq!(status, StatusCode::OK);
+    let html = String::from_utf8_lossy(&body);
+    assert!(html.contains("Manufacturer-facing programme"));
+    assert!(html.contains("https://app.sanchay.test/login"));
+    assert!(html.contains("https://app.sanchay.test/register"));
+    assert!(html.contains("href=\"/brand/login\""));
+    assert!(html.contains("href=\"/retailer/login\""));
+
+    let (status, headers, _) = partner.send_raw(Method::GET, "/login", &[], None).await;
+    assert_eq!(status, StatusCode::TEMPORARY_REDIRECT);
+    assert_eq!(headers["location"], "https://app.sanchay.test/login");
+    let (status, headers, _) = partner.send_raw(Method::GET, "/wallet", &[], None).await;
+    assert_eq!(status, StatusCode::TEMPORARY_REDIRECT);
+    assert_eq!(headers["location"], "https://app.sanchay.test/wallet");
+    let (status, _, body) = partner
+        .send_json(Method::GET, "/api/v1/wallet", &[], None)
+        .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(body["error"], "not_found");
+
+    let (status, _, body) = partner
+        .send_raw(Method::GET, "/brand/login", &[], None)
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(String::from_utf8_lossy(&body).contains("Brand login"));
+    assert!(String::from_utf8_lossy(&body).contains("https://app.sanchay.test/login"));
+
+    let (status, headers, _) = partner.send_raw(Method::GET, "/partners", &[], None).await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    assert_eq!(headers["location"], "/");
+    let (status, headers, _) = partner
+        .send_raw(Method::GET, "/manufacturers", &[], None)
+        .await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    assert_eq!(
+        headers["location"],
+        "https://partners.sanchay.test/#manufacturers"
+    );
+    let (status, headers, _) = partner
+        .send_raw(Method::GET, "/go/consumer", &[], None)
+        .await;
+    assert_eq!(status, StatusCode::TEMPORARY_REDIRECT);
+    assert_eq!(headers["location"], "https://app.sanchay.test");
+    let (status, headers, _) = partner
+        .send_raw(Method::GET, "/go/partners", &[], None)
+        .await;
+    assert_eq!(status, StatusCode::TEMPORARY_REDIRECT);
+    assert_eq!(headers["location"], "https://partners.sanchay.test");
 }

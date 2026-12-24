@@ -2323,8 +2323,14 @@ async fn mfr_winback_run(
 ) -> Result<Response, AppError> {
     let now = now_ts();
     let model = crate::churn::GapRuleModel::new(state.cfg.churn_margin_pct);
-    let summary =
-        crate::winback::run_winback_check_hybrid(&state.pool, &state.cfg, &model, now).await?;
+    let summary = crate::winback::run_winback_check_hybrid_for_brand(
+        &state.pool,
+        &state.cfg,
+        &model,
+        brand.id,
+        now,
+    )
+    .await?;
     let _ = audit::record(
         &state.pool,
         brand.id,
