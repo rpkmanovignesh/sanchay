@@ -654,11 +654,13 @@ async fn public_landing_page_and_embedded_static_assets() {
     assert!(html.contains("href=\"/register\""));
     assert!(html.contains("href=\"/partners\""));
     assert!(html.contains("/static/sanchay.js?v=5"));
-    assert!(html.contains("/static/theme.css?v=3"));
+    assert!(html.contains("/static/theme.css?v=5"));
+    assert!(html.contains("/static/favicon.svg?v=7"));
     assert!(html.contains("/static/firebase.js?v=1"));
     assert!(html.contains("class=\"docket\""));
-    assert!(html.contains("class=\"reward-slip slip-flimsy\""));
-    assert!(html.contains("class=\"slip-back\""));
+    assert!(html.contains("class=\"khata-book\""));
+    assert!(html.contains("class=\"khata-seal\""));
+    assert!(html.contains("class=\"ledger-strip\""));
     assert!(!html.contains("<canvas"));
     assert!(!html.contains("style=\""));
 
@@ -677,11 +679,13 @@ async fn public_landing_page_and_embedded_static_assets() {
     assert!(html.contains("href=\"/register\""));
     assert!(html.contains("/api/v1/security/pqc"));
     assert!(html.contains("/static/sanchay.js?v=5"));
-    assert!(html.contains("/static/theme.css?v=3"));
+    assert!(html.contains("/static/theme.css?v=5"));
+    assert!(html.contains("/static/favicon.svg?v=7"));
     assert!(html.contains("/static/firebase.js?v=1"));
     assert!(html.contains("class=\"docket\""));
     assert!(html.contains("class=\"reward-slip\""));
     assert!(html.contains("class=\"slip-copy\""));
+    assert!(html.contains("class=\"slip-perf\""));
     assert!(!html.contains("<canvas"));
     assert!(!html.contains("style=\""));
 
@@ -708,7 +712,10 @@ async fn public_landing_page_and_embedded_static_assets() {
     assert!(theme_css.contains(".oauth-btn"));
     assert!(theme_css.contains(".reward-slip"));
     assert!(theme_css.contains("Bricolage Grotesque"));
-    assert!(theme_css.contains("--carbon: #C93227"));
+    assert!(theme_css.contains("--carbon: #B6452C"));
+    assert!(theme_css.contains(".khata-book"));
+    assert!(theme_css.contains("Fraunces"));
+    assert!(theme_css.contains("#172038"));
 
     let (status, headers, js) = app
         .send_raw(Method::GET, "/static/sanchay.js", &[], None)
@@ -1276,19 +1283,32 @@ async fn auth_options_explain_when_unconfigured_and_mobile_otp_signs_in() {
         )
         .await;
     assert_eq!(status, StatusCode::SEE_OTHER);
-    assert_eq!(
-        headers["location"],
-        "/login?method=phone&phone=%2B919876543210&verify=1"
+    let location = headers["location"].to_str().unwrap();
+    assert_eq!(location, "/login?method=phone&verify=1");
+    assert!(
+        !location.contains("98765") && !location.contains("phone="),
+        "phone number must not be placed in the redirect URL: {location}"
     );
+    let otp_cookie = set_cookie_value(&headers, "sanchay_otp_phone").expect("otp phone cookie");
+    assert_eq!(otp_cookie, "%2B919876543210");
+    let otp_cookie_raw = headers
+        .get_all("set-cookie")
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .find(|v| v.starts_with("sanchay_otp_phone="))
+        .expect("raw otp cookie");
+    assert!(otp_cookie_raw.contains("HttpOnly"));
+    assert!(otp_cookie_raw.contains("SameSite=Lax"));
     let flash = set_cookie_value(&headers, "sanchay_flash").expect("flash cookie");
     assert!(flash.contains("123456"));
 
     // The verify step asks for the 6-digit code sent to the normalised number.
+    let verify_cookie = format!("sanchay_otp_phone={otp_cookie}");
     let (status, _, body) = app
         .send_raw(
             Method::GET,
-            "/login?method=phone&phone=%2B919876543210&verify=1",
-            &[],
+            "/login?method=phone&verify=1",
+            &[("cookie", verify_cookie.as_str())],
             None,
         )
         .await;
@@ -1332,6 +1352,10 @@ async fn auth_options_explain_when_unconfigured_and_mobile_otp_signs_in() {
     assert_eq!(headers["location"], "/wallet");
     let session = set_cookie_value(&headers, "sanchay_session").expect("session cookie");
     assert!(session.len() >= 48);
+    assert_eq!(
+        set_cookie_value(&headers, "sanchay_otp_phone").as_deref(),
+        Some("")
+    );
 
     let row: (String, String, String, String) = sqlx::query_as(
         "SELECT name, email, phone, password_hash FROM customers WHERE phone = '+919876543210'",
@@ -1589,4 +1613,456 @@ async fn site_split_isolates_consumer_and_partner_surfaces() {
         .await;
     assert_eq!(status, StatusCode::TEMPORARY_REDIRECT);
     assert_eq!(headers["location"], "https://partners.sanchay.test");
+}
+
+#[tokio::test]
+async fn phone_otp_redirect_hides_phone_and_keeps_register_intent() {
+    let app = TestApp::with_config(|cfg| {
+        cfg.dev_otp_code = "123456".to_string();
+    })
+    .await;
+
+    let (status, headers, _) = app
+        .send_raw(
+            Method::POST,
+            "/auth/phone/send",
+            &[("content-type", "application/x-www-form-urlencoded")],
+            Some(b"phone=91234+56780&intent=register".to_vec()),
+        )
+        .await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    let location = headers["location"].to_str().unwrap();
+    assert_eq!(location, "/register?method=phone&verify=1");
+    assert!(!location.contains("91234") && !location.contains("phone%3D"));
+    let otp_cookie = set_cookie_value(&headers, "sanchay_otp_phone").expect("otp phone cookie");
+    assert_eq!(otp_cookie, "%2B919123456780");
+
+    // Without the short-lived cookie the verify page asks for a new code.
+    let (status, _, body) = app
+        .send_raw(Method::GET, "/register?method=phone&verify=1", &[], None)
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let html = String::from_utf8_lossy(&body);
+    assert!(html.contains("Request a new verification code"));
+    assert!(!html.contains("action=\"/auth/phone/verify\""));
+
+    // The cookie supplies the number; a forged query value is ignored.
+    let cookie = format!("sanchay_otp_phone={otp_cookie}");
+    let (status, _, body) = app
+        .send_raw(
+            Method::GET,
+            "/register?method=phone&verify=1&phone=%2B910000000000",
+            &[("cookie", cookie.as_str())],
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let html = String::from_utf8_lossy(&body);
+    assert!(html.contains("action=\"/auth/phone/verify\""));
+    assert!(html.contains("value=\"register\""));
+    assert!(html.contains("+919123456780"));
+    assert!(!html.contains("+910000000000"));
+
+    let (status, headers, _) = app
+        .send_raw(
+            Method::POST,
+            "/auth/phone/verify",
+            &[
+                ("content-type", "application/x-www-form-urlencoded"),
+                ("cookie", cookie.as_str()),
+            ],
+            Some(b"phone=9123456780&code=123456&name=Reg+User&intent=register".to_vec()),
+        )
+        .await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    assert_eq!(headers["location"], "/wallet");
+    assert!(set_cookie_value(&headers, "sanchay_session").is_some());
+    assert_eq!(
+        set_cookie_value(&headers, "sanchay_otp_phone").as_deref(),
+        Some("")
+    );
+    let row: (String, String, String) =
+        sqlx::query_as("SELECT name, email, phone FROM customers WHERE phone = '+919123456780'")
+            .fetch_one(&app.state.pool)
+            .await
+            .unwrap();
+    assert_eq!(row.0, "Reg User");
+    assert_eq!(row.1, "919123456780@phone.sanchay.invalid");
+    assert_eq!(row.2, "+919123456780");
+}
+
+#[tokio::test]
+async fn mobile_only_customer_earns_credit_across_purchase_paths() {
+    let app = TestApp::new().await;
+    let registered = app.register_manufacturer("mobile.brand@api.test").await;
+    let brand_id = registered["brand"]["id"].as_i64().unwrap();
+    let api_key = registered["api_key"].as_str().unwrap().to_string();
+    let token = registered["token"].as_str().unwrap().to_string();
+    let now = sanchay::timeutil::now_ts();
+    let month = sanchay::timeutil::month_key(now);
+    sqlx::query(
+        "INSERT INTO budgets (brand_id, month, budget_paise, per_customer_cap_paise)
+         VALUES (?, ?, 1000000, 100000)",
+    )
+    .bind(brand_id)
+    .bind(&month)
+    .execute(&app.state.pool)
+    .await
+    .unwrap();
+
+    let (status, _, product) = app
+        .send_json(
+            Method::POST,
+            "/api/v1/manufacturer/products",
+            &[("x-api-key", api_key.as_str())],
+            Some(&json!({"name": "Neem Soap", "price_paise": 40000})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "product: {product}");
+    let product_id = product["product"]["id"].as_i64().unwrap();
+
+    let (status, _, _) = app
+        .send_json(
+            Method::POST,
+            "/api/v1/manufacturer/retailers/invite",
+            &[("x-api-key", api_key.as_str())],
+            Some(&json!({"email": "mobile.shop@api.test"})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let (status, _, retailer) = app
+        .send_json(
+            Method::POST,
+            "/api/v1/retailer/auth/register",
+            &[],
+            Some(&json!({
+                "name": "Mobile Shop",
+                "email": "mobile.shop@api.test",
+                "password": "RetailPass9!",
+                "city": "Chennai"
+            })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "retailer: {retailer}");
+    let retailer_key = retailer["api_key"].as_str().unwrap().to_string();
+
+    let phone = "+919123456780";
+    let customer_id: i64 = sqlx::query_scalar(
+        "INSERT INTO customers (name, email, phone, password_hash, created_at)
+         VALUES ('Mobile Buyer', '9123456780@phone.sanchay.invalid', ?, '', ?) RETURNING id",
+    )
+    .bind(phone)
+    .bind(now)
+    .fetch_one(&app.state.pool)
+    .await
+    .unwrap();
+
+    // Legacy purchase endpoint accepts customer_phone without breaking email callers.
+    let (status, _, legacy) = app
+        .send_json(
+            Method::POST,
+            "/api/v1/purchases",
+            &[("x-api-key", api_key.as_str())],
+            Some(&json!({"customer_phone": "91234 56780", "product_id": product_id})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "legacy purchase: {legacy}");
+    assert!(legacy["reward_paise"].as_i64().unwrap() > 0);
+
+    // Manufacturer purchase endpoint resolves the same mobile number.
+    let (status, _, purchase) = app
+        .send_json(
+            Method::POST,
+            "/api/v1/manufacturer/purchases",
+            &[("x-api-key", api_key.as_str())],
+            Some(&json!({"customer_phone": "+91 91234 56780", "product_id": product_id})),
+        )
+        .await;
+    assert_eq!(
+        status,
+        StatusCode::CREATED,
+        "manufacturer purchase: {purchase}"
+    );
+    assert!(purchase["fee_paise"].as_i64().unwrap() > 0);
+
+    // Retailer JSON sale accepts customer_phone.
+    let (status, _, sale) = app
+        .send_json(
+            Method::POST,
+            "/api/v1/retailer/sales",
+            &[("x-api-key", retailer_key.as_str())],
+            Some(&json!({
+                "brand_id": brand_id,
+                "product_id": product_id,
+                "customer_phone": "9123456780"
+            })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "retailer sale: {sale}");
+    assert_eq!(sale["customer_name"], "Mobile Buyer");
+
+    // Retailer sell form accepts either email or mobile in one field.
+    let (status, headers, _) = app
+        .send_raw(
+            Method::POST,
+            "/retailer/login",
+            &[("content-type", "application/x-www-form-urlencoded")],
+            Some(b"email=mobile.shop%40api.test&password=RetailPass9%21".to_vec()),
+        )
+        .await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    let retailer_session =
+        set_cookie_value(&headers, "sanchay_partner_session").expect("retailer session cookie");
+    let retailer_cookie = format!("sanchay_partner_session={retailer_session}");
+    let form_body = format!("product_id={product_id}&customer_contact=9123456780");
+    let (status, headers, _) = app
+        .send_raw(
+            Method::POST,
+            "/retailer/sell",
+            &[
+                ("content-type", "application/x-www-form-urlencoded"),
+                ("cookie", retailer_cookie.as_str()),
+            ],
+            Some(form_body.into_bytes()),
+        )
+        .await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    assert_eq!(headers["location"], "/retailer");
+    let flash = set_cookie_value(&headers, "sanchay_flash").expect("sale flash");
+    assert!(flash.contains("Sale%20logged"));
+
+    let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM purchases WHERE customer_id = ?")
+        .bind(customer_id)
+        .fetch_one(&app.state.pool)
+        .await
+        .unwrap();
+    assert_eq!(count, 4, "all four purchase paths should log a sale");
+
+    // Missing/unknown mobile lookups return clear API errors.
+    let (status, _, body) = app
+        .send_json(
+            Method::POST,
+            "/api/v1/purchases",
+            &[("x-api-key", api_key.as_str())],
+            Some(&json!({"customer_phone": "9000000000", "product_id": product_id})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(body["error"], "customer_not_found");
+    let (status, _, body) = app
+        .send_json(
+            Method::POST,
+            "/api/v1/purchases",
+            &[("x-api-key", api_key.as_str())],
+            Some(&json!({"product_id": product_id})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(body["error"], "validation");
+
+    // Manufacturer views use the mobile number and hide the placeholder email.
+    let (status, _, body) = app
+        .send_json(
+            Method::GET,
+            "/api/v1/manufacturer/customers",
+            &[("x-api-key", api_key.as_str())],
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["customers"][0]["email"], "");
+    assert_eq!(body["customers"][0]["phone"], phone);
+    assert!(!body.to_string().contains("phone.sanchay.invalid"));
+
+    let brand_cookie = format!("sanchay_partner_session={token}");
+    let brand_headers = [("cookie", brand_cookie.as_str())];
+    let (status, _, body) = app
+        .send_raw(Method::GET, "/brand/customers", &brand_headers, None)
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let html = String::from_utf8_lossy(&body);
+    assert!(html.contains(phone), "customers page missing phone");
+    assert!(!html.contains("phone.sanchay.invalid"));
+    let (status, _, body) = app
+        .send_raw(Method::GET, "/brand/intelligence", &brand_headers, None)
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(!String::from_utf8_lossy(&body).contains("phone.sanchay.invalid"));
+    let (status, _, body) = app
+        .send_raw(Method::GET, "/brand/winback", &brand_headers, None)
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(!String::from_utf8_lossy(&body).contains("phone.sanchay.invalid"));
+
+    for (path, header) in [
+        ("/brand/export/customers.csv", "favourite_product,phone\n"),
+        ("/brand/export/purchases.csv", "fee_paise,phone\n"),
+    ] {
+        let (status, _, body) = app.send_raw(Method::GET, path, &brand_headers, None).await;
+        assert_eq!(status, StatusCode::OK);
+        let csv = String::from_utf8_lossy(&body);
+        assert!(csv.contains(phone), "{path} missing phone: {csv}");
+        assert!(
+            !csv.contains("phone.sanchay.invalid"),
+            "{path} leaked placeholder email: {csv}"
+        );
+        if path.ends_with("customers.csv") {
+            assert!(csv.contains(header), "customers header changed: {csv}");
+        } else {
+            assert!(csv.contains(header), "purchases header changed: {csv}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn google_refuses_password_accounts_and_passwordless_can_add_password() {
+    let app = TestApp::new().await;
+
+    let (status, _, _) = app
+        .send_json(
+            Method::POST,
+            "/api/v1/auth/register",
+            &[],
+            Some(&json!({
+                "name": "Password Owner",
+                "email": "owner@google.test",
+                "password": "ExistingPass9!"
+            })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let refused = auth::find_or_create_google_customer(
+        &app.state.pool,
+        "google-sub-1",
+        "owner@google.test",
+        "Password Owner",
+    )
+    .await;
+    assert!(
+        matches!(refused, Err(auth::GoogleCustomerError::EmailUsesPassword)),
+        "Google must not auto-link into an existing password account: {refused:?}"
+    );
+
+    // A new verified Google customer is created passwordless and can add a password.
+    let google_customer = auth::find_or_create_google_customer(
+        &app.state.pool,
+        "google-sub-2",
+        "new.google@google.test",
+        "New Google",
+    )
+    .await
+    .unwrap();
+    assert!(google_customer.password_hash.is_empty());
+    let session = auth::create_session(&app.state.pool, "customer", google_customer.id, 30)
+        .await
+        .unwrap();
+    let cookie = format!("sanchay_session={session}");
+    let (status, _, body) = app
+        .send_raw(Method::GET, "/wallet", &[("cookie", cookie.as_str())], None)
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let html = String::from_utf8_lossy(&body);
+    assert!(html.contains("Set password"));
+    assert!(html.contains("action=\"/account/password\""));
+    assert!(!html.contains("name=\"current_password\""));
+
+    let (status, headers, _) = app
+        .send_raw(
+            Method::POST,
+            "/account/password",
+            &[
+                ("content-type", "application/x-www-form-urlencoded"),
+                ("cookie", cookie.as_str()),
+            ],
+            Some(b"new_password=FirstPass9!".to_vec()),
+        )
+        .await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    assert_eq!(headers["location"], "/wallet");
+    let new_session = set_cookie_value(&headers, "sanchay_session").expect("fresh session cookie");
+    assert_ne!(new_session, session);
+    assert!(auth::resolve_session(&app.state.pool, &session)
+        .await
+        .is_none());
+    let stored_hash: String =
+        sqlx::query_scalar("SELECT password_hash FROM customers WHERE id = ?")
+            .bind(google_customer.id)
+            .fetch_one(&app.state.pool)
+            .await
+            .unwrap();
+    assert!(auth::verify_password("FirstPass9!", &stored_hash));
+
+    let (status, _, login) = app
+        .send_json(
+            Method::POST,
+            "/api/v1/auth/login",
+            &[],
+            Some(&json!({"email": "new.google@google.test", "password": "FirstPass9!"})),
+        )
+        .await;
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "email/password login failed: {login}"
+    );
+    assert_eq!(login["customer"]["email"], "new.google@google.test");
+
+    // Existing Google identity still resolves after a password is added.
+    let again = auth::find_or_create_google_customer(
+        &app.state.pool,
+        "google-sub-2",
+        "new.google@google.test",
+        "New Google",
+    )
+    .await
+    .unwrap();
+    assert_eq!(again.id, google_customer.id);
+
+    // A phone-only placeholder account has no verified email, so it cannot set
+    // an email/password sign-in method yet.
+    let phone_id: i64 = sqlx::query_scalar(
+        "INSERT INTO customers (name, email, phone, password_hash, created_at)
+         VALUES ('Mobile Only', '919123456781@phone.sanchay.invalid', '+919123456781', '', ?) RETURNING id",
+    )
+    .bind(sanchay::timeutil::now_ts())
+    .fetch_one(&app.state.pool)
+    .await
+    .unwrap();
+    let phone_session = auth::create_session(&app.state.pool, "customer", phone_id, 30)
+        .await
+        .unwrap();
+    let phone_cookie = format!("sanchay_session={phone_session}");
+    let (status, _, body) = app
+        .send_raw(
+            Method::GET,
+            "/wallet",
+            &[("cookie", phone_cookie.as_str())],
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let html = String::from_utf8_lossy(&body);
+    assert!(html.contains("Mobile sign-in"));
+    assert!(!html.contains("name=\"new_password\""));
+    let (status, headers, _) = app
+        .send_raw(
+            Method::POST,
+            "/account/password",
+            &[
+                ("content-type", "application/x-www-form-urlencoded"),
+                ("cookie", phone_cookie.as_str()),
+            ],
+            Some(b"new_password=FirstPass9!".to_vec()),
+        )
+        .await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    assert_eq!(headers["location"], "/wallet");
+    let flash = set_cookie_value(&headers, "sanchay_flash").expect("mobile-only flash");
+    assert!(flash.contains("Mobile-only%20accounts"));
+    let hash: String = sqlx::query_scalar("SELECT password_hash FROM customers WHERE id = ?")
+        .bind(phone_id)
+        .fetch_one(&app.state.pool)
+        .await
+        .unwrap();
+    assert!(hash.is_empty());
 }

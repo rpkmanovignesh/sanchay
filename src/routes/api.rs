@@ -54,7 +54,10 @@ struct RedeemReq {
 
 #[derive(Deserialize)]
 struct PurchaseReq {
+    #[serde(default)]
     customer_email: String,
+    #[serde(default)]
+    customer_phone: String,
     product_id: i64,
 }
 
@@ -68,6 +71,30 @@ fn customer_json(customer: &Customer) -> Value {
         value["phone"] = json!(customer.phone);
     }
     value
+}
+
+pub(crate) fn customer_lookup_error(err: auth::CustomerLookupError) -> Response {
+    match err {
+        auth::CustomerLookupError::MissingContact => json_error(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "validation",
+            "Provide customer_email or customer_phone",
+        ),
+        auth::CustomerLookupError::InvalidEmail => json_error(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "validation",
+            "Enter a valid customer email",
+        ),
+        auth::CustomerLookupError::InvalidPhone(message) => {
+            json_error(StatusCode::UNPROCESSABLE_ENTITY, "validation", &message)
+        }
+        auth::CustomerLookupError::NotFound => json_error(
+            StatusCode::NOT_FOUND,
+            "customer_not_found",
+            "No customer with that email or mobile number",
+        ),
+        auth::CustomerLookupError::Db(err) => AppError(err.into()).into_response(),
+    }
 }
 
 pub(crate) fn reward_error(err: RewardError) -> Response {
@@ -416,24 +443,22 @@ async fn api_purchase(
         ));
     }
 
-    let email = req.customer_email.trim().to_lowercase();
-    let customer_id: Option<i64> = sqlx::query_scalar("SELECT id FROM customers WHERE email = ?")
-        .bind(&email)
-        .fetch_optional(&state.pool)
-        .await?;
-    let Some(customer_id) = customer_id else {
-        return Ok(json_error(
-            StatusCode::NOT_FOUND,
-            "customer_not_found",
-            "No customer with that email",
-        ));
+    let customer = match auth::resolve_customer(
+        &state.pool,
+        Some(&req.customer_email),
+        Some(&req.customer_phone),
+    )
+    .await
+    {
+        Ok(customer) => customer,
+        Err(err) => return Ok(customer_lookup_error(err)),
     };
 
     match rewards::log_purchase(
         &state.pool,
         &state.cfg,
         brand_id,
-        customer_id,
+        customer.id,
         req.product_id,
         now_ts(),
     )

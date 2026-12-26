@@ -49,10 +49,11 @@
   <div class="card-head">
     <div>
       <p class="overline">Account security</p>
-      <h2 class="card-title">Change password</h2>
+      <h2 class="card-title">{% if has_password %}Change password{% else if can_set_password %}Set password{% else %}Mobile sign-in{% endif %}</h2>
     </div>
     <span class="mono mono-soft" aria-hidden="true"><svg class="icon"><use href="/static/icons.svg?v=4#i-shield"></use></svg></span>
   </div>
+  {% if has_password %}
   <p class="caption">Changing your password signs out every other session for this account.</p>
   <form method="post" action="/account/password" class="form">
     <label class="field">
@@ -65,5 +66,17 @@
     </label>
     <div><button type="submit" class="btn btn-ghost btn-sm">Update password</button></div>
   </form>
+  {% else if can_set_password %}
+  <p class="caption">You signed in with Google using a verified email. Add a password to sign in with email and password too. Other sessions will be signed out.</p>
+  <form method="post" action="/account/password" class="form">
+    <label class="field">
+      <span>New password</span>
+      <input class="input" type="password" name="new_password" required minlength="8" autocomplete="new-password">
+    </label>
+    <div><button type="submit" class="btn btn-ghost btn-sm">Set password</button></div>
+  </form>
+  {% else %}
+  <p class="caption">This account signs in with a mobile verification code. No password is set yet{% if mobile_only %}, and a verified email is needed before email and password sign-in can be added{% endif %}.</p>
+  {% endif %}
 </section>
 {% endblock %}

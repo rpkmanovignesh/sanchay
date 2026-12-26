@@ -689,7 +689,9 @@ pub struct ModelInfo {
 pub struct CustomerInsight {
     pub customer_id: i64,
     pub name: String,
+    /// Verified email address, or empty when the account only has a mobile number.
     pub email: String,
+    pub phone: String,
     pub segment_key: String,
     pub segment: String,
     pub purchase_count: usize,
@@ -851,6 +853,7 @@ pub struct WinbackDecision {
     pub customer_id: i64,
     pub name: String,
     pub email: String,
+    pub phone: String,
     pub churn_probability: f64,
     pub reactivation_probability: f64,
     pub expected_value_paise: i64,
@@ -914,6 +917,7 @@ struct PurchaseFact {
     customer_id: i64,
     customer_name: String,
     customer_email: String,
+    customer_phone: String,
     product_id: i64,
     product_name: String,
     amount_paise: i64,
@@ -925,6 +929,7 @@ struct PurchaseFact {
 struct CustomerAgg {
     name: String,
     email: String,
+    phone: String,
     points: Vec<(i64, i64)>,
     product_counts: HashMap<i64, usize>,
     product_ids: HashSet<i64>,
@@ -2804,6 +2809,7 @@ pub async fn build_report(
     let rule_model = crate::churn::GapRuleModel::new(cfg.churn_margin_pct);
     let facts: Vec<PurchaseFact> = sqlx::query_as(
         "SELECT p.customer_id, c.name AS customer_name, c.email AS customer_email,
+                c.phone AS customer_phone,
                 p.product_id, pr.name AS product_name, p.amount_paise, p.purchased_at,
                 p.retailer_id, r.name AS retailer_name
          FROM purchases p
@@ -2837,7 +2843,12 @@ pub async fn build_report(
     for fact in &facts {
         let entry = aggs.entry(fact.customer_id).or_insert_with(|| CustomerAgg {
             name: fact.customer_name.clone(),
-            email: fact.customer_email.clone(),
+            email: if crate::oauth::is_placeholder_email(&fact.customer_email) {
+                String::new()
+            } else {
+                fact.customer_email.clone()
+            },
+            phone: fact.customer_phone.clone(),
             points: Vec::new(),
             product_counts: HashMap::new(),
             product_ids: HashSet::new(),
@@ -2921,6 +2932,7 @@ pub async fn build_report(
             customer_id: *customer_id,
             name: agg.name.clone(),
             email: agg.email.clone(),
+            phone: agg.phone.clone(),
             segment_key: "customers".to_string(),
             segment: "Customers".to_string(),
             purchase_count: count,
@@ -3101,6 +3113,7 @@ pub async fn build_report(
             customer_id: c.customer_id,
             name: c.name.clone(),
             email: c.email.clone(),
+            phone: c.phone.clone(),
             churn_probability: c.churn_probability,
             reactivation_probability: eval.reactivation_probability,
             expected_value_paise: eval.expected_value_paise,
@@ -3332,6 +3345,7 @@ mod tests {
                 customer_id: 1,
                 name: "One".into(),
                 email: "one@example.com".into(),
+                phone: String::new(),
                 segment_key: String::new(),
                 segment: String::new(),
                 purchase_count: 12,
@@ -3360,6 +3374,7 @@ mod tests {
                 customer_id: 2,
                 name: "Two".into(),
                 email: "two@example.com".into(),
+                phone: String::new(),
                 segment_key: String::new(),
                 segment: String::new(),
                 purchase_count: 1,
@@ -3388,6 +3403,7 @@ mod tests {
                 customer_id: 3,
                 name: "Three".into(),
                 email: "three@example.com".into(),
+                phone: String::new(),
                 segment_key: String::new(),
                 segment: String::new(),
                 purchase_count: 5,

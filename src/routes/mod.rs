@@ -751,9 +751,9 @@ async fn site_guard(State(state): State<AppState>, req: Request, next: Next) -> 
 async fn not_found() -> Response {
     let html = r##"<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="theme-color" content="#F3F5F7">
-<title>Not found · Sanchay</title><link rel="icon" href="/static/favicon.svg?v=6" type="image/svg+xml">
-<link rel="stylesheet" href="/static/app.css?v=5"><link rel="stylesheet" href="/static/theme.css?v=3"></head>
+<meta name="theme-color" content="#F4EFE5">
+<title>Not found · Sanchay</title><link rel="icon" href="/static/favicon.svg?v=7" type="image/svg+xml">
+<link rel="stylesheet" href="/static/app.css?v=5"><link rel="stylesheet" href="/static/theme.css?v=5"></head>
 <body class="plain-page"><main class="plain-card">
 <p class="docket"><span class="docket-no">Slip void</span> 404 · no such counter</p>
 <h1 class="display">This page isn't on the ledger.</h1>

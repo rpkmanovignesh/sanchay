@@ -24,6 +24,7 @@ use crate::timeutil::{fmt_short, now_ts, DAY};
 use crate::AppState;
 
 const OAUTH_STATE_COOKIE: &str = "sanchay_oauth_state";
+const OTP_PHONE_COOKIE: &str = "sanchay_otp_phone";
 const OTP_TTL_SECS: i64 = 600;
 const OTP_MAX_ATTEMPTS: i64 = 5;
 
@@ -120,17 +121,26 @@ fn customer_auth(state: &AppState, headers: &HeaderMap, view: AuthView) -> Respo
 #[derive(Deserialize, Default)]
 struct AuthQuery {
     method: Option<String>,
-    phone: Option<String>,
     verify: Option<String>,
 }
 
-fn auth_view_from_query(is_login: bool, query: &AuthQuery) -> AuthView {
+fn auth_view_from_query(is_login: bool, query: &AuthQuery, headers: &HeaderMap) -> AuthView {
     if query.method.as_deref() == Some("phone") {
         let mut view = AuthView::email(is_login);
         view.method = "phone".to_string();
-        view.phone_value = query.phone.clone().unwrap_or_default();
         if query.verify.as_deref() == Some("1") {
-            view.phone_step = "verify".to_string();
+            match cookies::get_cookie(headers, OTP_PHONE_COOKIE)
+                .map(|raw| cookies::percent_decode(&raw))
+                .filter(|phone| oauth::normalize_phone(phone).is_ok())
+            {
+                Some(phone) => {
+                    view.phone_value = phone;
+                    view.phone_step = "verify".to_string();
+                }
+                None => {
+                    view.error = Some("Request a new verification code to continue.".to_string());
+                }
+            }
         }
         view
     } else {
@@ -143,7 +153,11 @@ async fn login_page(
     headers: HeaderMap,
     Query(query): Query<AuthQuery>,
 ) -> Response {
-    customer_auth(&state, &headers, auth_view_from_query(true, &query))
+    customer_auth(
+        &state,
+        &headers,
+        auth_view_from_query(true, &query, &headers),
+    )
 }
 
 async fn register_page(
@@ -151,7 +165,11 @@ async fn register_page(
     headers: HeaderMap,
     Query(query): Query<AuthQuery>,
 ) -> Response {
-    customer_auth(&state, &headers, auth_view_from_query(false, &query))
+    customer_auth(
+        &state,
+        &headers,
+        auth_view_from_query(false, &query, &headers),
+    )
 }
 
 #[derive(Deserialize)]
@@ -185,10 +203,12 @@ async fn login_submit(
         return Ok(customer_auth(&state, &headers, view));
     }
     let customer: Option<Customer> = auth::customer_by_email(&state.pool, &email).await?;
+    let mut passwordless = false;
 
     if let Some(customer) = customer {
         if customer.password_hash.is_empty() {
             auth::verify_dummy_password(&form.password);
+            passwordless = true;
         } else if auth::verify_password(&form.password, &customer.password_hash) {
             state.limiter.clear(&guard_key);
             let token =
@@ -215,7 +235,11 @@ async fn login_submit(
 
     let mut view = AuthView::email(true);
     view.email_value = email;
-    view.error = Some("That email and password don't match a customer account.".to_string());
+    view.error = Some(if passwordless {
+        "This account uses Google or mobile sign-in and doesn't have a password yet.".to_string()
+    } else {
+        "That email and password don't match a customer account.".to_string()
+    });
     Ok(customer_auth(&state, &headers, view))
 }
 
@@ -604,13 +628,24 @@ async fn google_callback(
             )
         }
         _ => {
-            let customer = auth::find_or_create_google_customer(
+            let customer = match auth::find_or_create_google_customer(
                 &state.pool,
                 &user.sub,
                 &user.email,
                 &user.name,
             )
-            .await?;
+            .await
+            {
+                Ok(customer) => customer,
+                Err(auth::GoogleCustomerError::EmailUsesPassword) => {
+                    return Ok(oauth_failure(
+                        &state,
+                        "customer",
+                        "An account with this email already uses a password. Sign in with your email and password instead.",
+                    ));
+                }
+                Err(err) => return Err(AppError(anyhow::Error::new(err))),
+            };
             (
                 "customer",
                 customer.id,
@@ -650,6 +685,8 @@ async fn google_callback(
 #[derive(Deserialize)]
 struct PhoneSendForm {
     phone: String,
+    #[serde(default)]
+    intent: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -658,6 +695,12 @@ struct PhoneVerifyForm {
     code: String,
     #[serde(default)]
     name: String,
+    #[serde(default)]
+    intent: Option<String>,
+}
+
+fn phone_is_login(intent: Option<&str>) -> bool {
+    intent != Some("register")
 }
 
 fn phone_view(is_login: bool, step: &str, phone: &str, error: Option<String>) -> AuthView {
@@ -674,6 +717,7 @@ async fn phone_send(
     headers: HeaderMap,
     Form(form): Form<PhoneSendForm>,
 ) -> Result<Response, AppError> {
+    let is_login = phone_is_login(form.intent.as_deref());
     let raw_phone = form.phone.trim().to_string();
     let phone = match oauth::normalize_phone(&raw_phone) {
         Ok(phone) => phone,
@@ -681,7 +725,7 @@ async fn phone_send(
             return Ok(customer_auth(
                 &state,
                 &headers,
-                phone_view(false, "send", &raw_phone, Some(message)),
+                phone_view(is_login, "send", &raw_phone, Some(message)),
             ));
         }
     };
@@ -691,7 +735,7 @@ async fn phone_send(
             &state,
             &headers,
             phone_view(
-                false,
+                is_login,
                 "send",
                 &phone,
                 Some(
@@ -706,7 +750,7 @@ async fn phone_send(
             &state,
             &headers,
             phone_view(
-                false,
+                is_login,
                 "send",
                 &phone,
                 Some("Mobile verification isn't enabled on this deployment yet. Use email or Google instead.".to_string()),
@@ -748,7 +792,7 @@ async fn phone_send(
             return Ok(customer_auth(
                 &state,
                 &headers,
-                phone_view(false, "send", &phone, Some(message)),
+                phone_view(is_login, "send", &phone, Some(message)),
             ));
         }
     }
@@ -758,15 +802,22 @@ async fn phone_send(
     } else {
         format!("We sent a 6-digit code to {phone}. It expires in 10 minutes.")
     };
-    let location = format!(
-        "/login?method=phone&phone={}&verify=1",
-        cookies::percent_encode(&phone)
+    let location = if is_login {
+        "/login?method=phone&verify=1"
+    } else {
+        "/register?method=phone&verify=1"
+    };
+    let mut res = cookies::redirect_with_flash(location, &message, state.cfg.cookie_secure);
+    cookies::append_set_cookie(
+        &mut res,
+        cookies::set_cookie_header(
+            OTP_PHONE_COOKIE,
+            &cookies::percent_encode(&phone),
+            OTP_TTL_SECS,
+            state.cfg.cookie_secure,
+        ),
     );
-    Ok(cookies::redirect_with_flash(
-        &location,
-        &message,
-        state.cfg.cookie_secure,
-    ))
+    Ok(res)
 }
 
 async fn phone_verify(
@@ -774,13 +825,14 @@ async fn phone_verify(
     headers: HeaderMap,
     Form(form): Form<PhoneVerifyForm>,
 ) -> Result<Response, AppError> {
+    let is_login = phone_is_login(form.intent.as_deref());
     let phone = match oauth::normalize_phone(&form.phone) {
         Ok(phone) => phone,
         Err(message) => {
             return Ok(customer_auth(
                 &state,
                 &headers,
-                phone_view(false, "send", &form.phone, Some(message)),
+                phone_view(is_login, "send", &form.phone, Some(message)),
             ));
         }
     };
@@ -790,7 +842,7 @@ async fn phone_verify(
             &state,
             &headers,
             phone_view(
-                false,
+                is_login,
                 "verify",
                 &phone,
                 Some("Too many attempts. Wait a few minutes and request a new code.".to_string()),
@@ -808,7 +860,7 @@ async fn phone_verify(
             &state,
             &headers,
             phone_view(
-                false,
+                is_login,
                 "verify",
                 &phone,
                 Some("Enter the 6-digit code from your SMS.".to_string()),
@@ -829,7 +881,7 @@ async fn phone_verify(
             &state,
             &headers,
             phone_view(
-                false,
+                is_login,
                 "send",
                 &phone,
                 Some("That code is no longer valid. Request a new one.".to_string()),
@@ -846,7 +898,7 @@ async fn phone_verify(
             &state,
             &headers,
             phone_view(
-                false,
+                is_login,
                 "send",
                 &phone,
                 Some("That code expired. Request a new one.".to_string()),
@@ -863,7 +915,7 @@ async fn phone_verify(
             &state,
             &headers,
             phone_view(
-                false,
+                is_login,
                 "send",
                 &phone,
                 Some("Too many incorrect attempts. Request a new code.".to_string()),
@@ -879,7 +931,7 @@ async fn phone_verify(
             &state,
             &headers,
             phone_view(
-                false,
+                is_login,
                 "verify",
                 &phone,
                 Some("That code isn't right. Check the digits and try again.".to_string()),
@@ -904,6 +956,10 @@ async fn phone_verify(
             auth::first_name(&customer.name)
         ),
         state.cfg.cookie_secure,
+    );
+    cookies::append_set_cookie(
+        &mut res,
+        cookies::clear_cookie_header(OTP_PHONE_COOKIE, state.cfg.cookie_secure),
     );
     cookies::append_set_cookie(
         &mut res,
@@ -936,6 +992,9 @@ struct WalletPage {
     has_flash: bool,
     cards: Vec<WalletCard>,
     has_cards: bool,
+    has_password: bool,
+    can_set_password: bool,
+    mobile_only: bool,
 }
 
 struct WalletCard {
@@ -1013,6 +1072,9 @@ async fn wallet_page(
     drop(conn);
 
     let flash = cookies::read_flash(&headers).unwrap_or_default();
+    let has_password = !customer.password_hash.is_empty();
+    let mobile_only = !has_password && oauth::is_placeholder_email(&customer.email);
+    let can_set_password = !has_password && !mobile_only && auth::valid_email(&customer.email);
     let page = WalletPage {
         first_name: auth::first_name(&customer.name),
         active: "wallet",
@@ -1020,6 +1082,9 @@ async fn wallet_page(
         flash,
         has_cards: !cards.is_empty(),
         cards,
+        has_password,
+        can_set_password,
+        mobile_only,
     };
     Ok(cookies::render(&headers, page))
 }
@@ -1268,6 +1333,7 @@ async fn redeem_submit(
 
 #[derive(Deserialize)]
 struct PasswordForm {
+    #[serde(default)]
     current_password: String,
     new_password: String,
 }
@@ -1277,15 +1343,27 @@ async fn change_password_submit(
     CustomerUser(customer): CustomerUser,
     Form(form): Form<PasswordForm>,
 ) -> Result<Response, AppError> {
-    match auth::change_password(
-        &state.pool,
-        "customer",
-        customer.id,
-        &form.current_password,
-        &form.new_password,
-    )
-    .await
-    {
+    let has_password = !customer.password_hash.is_empty();
+    if !has_password && oauth::is_placeholder_email(&customer.email) {
+        return Ok(flash_redirect(
+            &state,
+            "/wallet",
+            "Mobile-only accounts don't have an email for password sign-in yet.",
+        ));
+    }
+    let outcome = if has_password {
+        auth::change_password(
+            &state.pool,
+            "customer",
+            customer.id,
+            &form.current_password,
+            &form.new_password,
+        )
+        .await
+    } else {
+        auth::set_password(&state.pool, "customer", customer.id, &form.new_password).await
+    };
+    match outcome {
         Ok(()) => {
             let token =
                 auth::create_session(&state.pool, "customer", customer.id, state.cfg.session_days)
@@ -1293,7 +1371,11 @@ async fn change_password_submit(
             let mut res = flash_redirect(
                 &state,
                 "/wallet",
-                "Password changed. Other devices were signed out.",
+                if has_password {
+                    "Password changed. Other devices were signed out."
+                } else {
+                    "Password set. You can now sign in with email and password too."
+                },
             );
             cookies::append_set_cookie(
                 &mut res,
@@ -1308,7 +1390,11 @@ async fn change_password_submit(
         Err(auth::PasswordChangeError::Incorrect) => Ok(flash_redirect(
             &state,
             "/wallet",
-            "Current password is incorrect.",
+            if has_password {
+                "Current password is incorrect."
+            } else {
+                "This account already has a password. Sign in again to change it."
+            },
         )),
         Err(auth::PasswordChangeError::Weak(problem)) => {
             Ok(flash_redirect(&state, "/wallet", problem))

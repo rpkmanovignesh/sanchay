@@ -3,11 +3,11 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#141A33">
+  <meta name="theme-color" content="#F4EFE5">
   <title>{% if is_login %}Log in{% else %}Create an account{% endif %} · Sanchay</title>
-  <link rel="icon" type="image/svg+xml" href="/static/favicon.svg?v=6">
+  <link rel="icon" type="image/svg+xml" href="/static/favicon.svg?v=7">
   <link rel="stylesheet" href="/static/app.css?v=5">
-  <link rel="stylesheet" href="/static/theme.css?v=3">
+  <link rel="stylesheet" href="/static/theme.css?v=5">
   <script src="/static/sanchay.js?v=5" defer></script>
   <script type="module" src="/static/firebase.js?v=1"></script>
 </head>
@@ -92,6 +92,7 @@
           {% if is_verify %}
           <form method="post" action="/auth/phone/verify" class="form">
             <input type="hidden" name="phone" value="{{ phone_value }}">
+            <input type="hidden" name="intent" value="{% if is_login %}login{% else %}register{% endif %}">
             <div class="otp-head">
               <span class="auth-step">Step 2 of 2</span>
               <strong>Enter the 6-digit code</strong>
@@ -110,6 +111,7 @@
           </form>
           {% else %}
           <form method="post" action="/auth/phone/send" class="form">
+            <input type="hidden" name="intent" value="{% if is_login %}login{% else %}register{% endif %}">
             <label class="field">
               <span>Mobile number</span>
               <input class="input" type="tel" name="phone" value="{{ phone_value }}" placeholder="+91 98765 43210" required autocomplete="tel" inputmode="tel">

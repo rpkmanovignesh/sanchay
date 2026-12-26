@@ -290,7 +290,7 @@
         <div class="flag-head">
           <div class="flag-who">
             <strong>{{ w.name }}</strong>
-            <span class="muted small">{{ w.email }}</span>
+            <span class="muted small">{{ w.contact }}</span>
           </div>
           <span class="pill {{ w.status_class }}">{{ w.status_label }}</span>
         </div>
@@ -376,7 +376,7 @@
         <tbody>
           {% for c in top_risk %}
           <tr>
-            <td><strong>{{ c.name }}</strong><span class="sub">{{ c.email }}</span></td>
+            <td><strong>{{ c.name }}</strong><span class="sub">{{ c.contact }}</span></td>
             <td>{{ c.segment }}</td>
             <td><span class="pill {{ c.band_class }}">{{ c.risk }} · {{ c.band }}</span></td>
             <td class="num">{{ c.purchases }}</td>

@@ -1407,7 +1407,7 @@ struct WinbackPage {
 
 struct FlagRow {
     name: String,
-    email: String,
+    contact: String,
     score: String,
     days_since_last: String,
     median_gap: String,
@@ -1428,7 +1428,7 @@ struct FlagRow {
 struct SentRow {
     when: String,
     customer: String,
-    email: String,
+    contact: String,
     amount: String,
 }
 
@@ -1446,9 +1446,9 @@ async fn winback_page(
     let budget = rewards::effective_budget(&mut conn, brand.id, &month).await?;
     let issued = rewards::brand_month_rewards(&mut conn, brand.id, &month).await?;
 
-    type FlagJoinRow = (i64, f64, String, f64, f64, i64, String, String);
+    type FlagJoinRow = (i64, f64, String, f64, f64, i64, String, String, String);
     let flag_rows: Vec<FlagJoinRow> = sqlx::query_as(
-        "SELECT f.customer_id, f.risk_score, f.reason, f.median_gap_days, f.days_since_last, f.flagged_at, c.name, c.email
+        "SELECT f.customer_id, f.risk_score, f.reason, f.median_gap_days, f.days_since_last, f.flagged_at, c.name, c.email, c.phone
          FROM overdue_flags f JOIN customers c ON c.id = f.customer_id
          WHERE f.brand_id = ?
          ORDER BY f.risk_score DESC, f.days_since_last DESC
@@ -1459,7 +1459,9 @@ async fn winback_page(
     .await?;
 
     let mut flags = Vec::new();
-    for (customer_id, score, reason, median_gap, days_since, flagged_at, name, email) in flag_rows {
+    for (customer_id, score, reason, median_gap, days_since, flagged_at, name, email, phone) in
+        flag_rows
+    {
         let last_ts: Option<i64> = sqlx::query_scalar(
             "SELECT MAX(purchased_at) FROM purchases WHERE customer_id = ? AND brand_id = ?",
         )
@@ -1547,7 +1549,7 @@ async fn winback_page(
         };
         flags.push(FlagRow {
             name,
-            email,
+            contact: oauth::customer_contact(&email, &phone),
             score: format!("{score:.2}×"),
             days_since_last: format!("{days_since:.0} days"),
             median_gap: format!("{median_gap:.0} days"),
@@ -1574,8 +1576,8 @@ async fn winback_page(
     let flags_shown: usize = flags.len();
     let has_more_flags = flags_total > flags_shown as i64;
 
-    let sent_rows: Vec<(i64, String, String, i64)> = sqlx::query_as(
-        "SELECT w.created_at, c.name, c.email, l.amount_paise
+    let sent_rows: Vec<(i64, String, String, String, i64)> = sqlx::query_as(
+        "SELECT w.created_at, c.name, c.email, c.phone, l.amount_paise
          FROM winbacks w
          JOIN customers c ON c.id = w.customer_id
          JOIN ledger l ON l.id = w.ledger_id
@@ -1588,10 +1590,10 @@ async fn winback_page(
     .await?;
     let sent_list: Vec<SentRow> = sent_rows
         .into_iter()
-        .map(|(at, name, email, amount)| SentRow {
+        .map(|(at, name, email, phone, amount)| SentRow {
             when: fmt_datetime(at),
             customer: name,
-            email,
+            contact: oauth::customer_contact(&email, &phone),
             amount: format_paise(amount),
         })
         .collect();

@@ -32,6 +32,7 @@ Two bearer-style credentials are supported, with strict principal scoping:
 - A manufacturer API key/session can only call `/api/v1/manufacturer/*`; a retailer credential can only call `/api/v1/retailer/*`. Wrong-kind credentials return `401 invalid_api_key` / `unauthorized`.
 - The existing customer API (`/api/v1/auth/*`, `/api/v1/wallet`, `/api/v1/brands`, `/api/v1/redeem`) authenticates only customer session bearer tokens.
 - `POST /api/v1/purchases` authenticates a manufacturer API key (`X-Api-Key`) and remains compatible with existing POS integrations.
+- Purchase logging by a manufacturer or retailer accepts a customer identified by `customer_email`, `customer_phone`, or both (at least one required). Emails are trimmed/lowercased and must be valid; phone numbers are normalised to E.164. When both are supplied, email takes precedence. The internal placeholder email used by mobile-only customer accounts is rejected; unknown customers return `404 customer_not_found`, and missing or malformed contacts return `422 validation`.
 - Login has a per-account lockout (5 attempts per 15 minutes) on top of the per-IP rate limit; repeated failures return `429 rate_limited`.
 - Passwords must be 8–128 characters and not all whitespace. Emails must be valid ASCII addresses up to 254 characters.
 
@@ -64,7 +65,7 @@ Registration creates the brand account, default reward rule (5% percent) and fir
 | `POST /api/v1/manufacturer/products` | Manufacturer | `{name, price_paise}` (1–120 chars; 1–100,000,000 paise) → `201 {product}` |
 | `POST /api/v1/manufacturer/products/{id}/toggle` | Manufacturer | Pauses/resumes own product → `{product}`; cannot touch another brand's product |
 | `GET /api/v1/manufacturer/purchases` | Manufacturer | `?limit=1..200` (default 50) → `{purchases: [...]}` with customer, product, reward, fee, retailer channel |
-| `POST /api/v1/manufacturer/purchases` | Manufacturer | `{customer_email, product_id}` → `201 {purchase_id, reward_paise, fee_paise, skipped}`; same logic as `POST /api/v1/purchases` |
+| `POST /api/v1/manufacturer/purchases` | Manufacturer | `{customer_email?, customer_phone?, product_id}` (at least one contact; email wins if both) → `201 {purchase_id, reward_paise, fee_paise, skipped}`; same logic as `POST /api/v1/purchases` |
 | `GET /api/v1/manufacturer/retailers` | Manufacturer | `{retailers: [...], totals: {owed_paise, paid_paise, links_count}}`; each link includes terms, status, attributed sales and owed/paid |
 | `POST /api/v1/manufacturer/retailers/invite` | Manufacturer | `{email, commission_kind?, commission_value?, bonus_threshold_paise?, bonus_paise?}` → `201 {linked_now, retailer_name, link}`; omitted terms use brand defaults. Existing retailer accounts link immediately; otherwise pending until that email registers |
 | `GET /api/v1/manufacturer/retailers/{id}` | Manufacturer | Own link only → `{link, sales, earnings, payouts}` |
@@ -101,7 +102,7 @@ Registering with an email that has pending brand invitations automatically activ
 | `GET /api/v1/retailer/overview` | Retailer | `{retailer_id, overview}` with month totals, owed/paid, linked brand cards, recent sales/earnings/payouts |
 | `GET /api/v1/retailer/brands` | Retailer | `{month, brands: [...]}`; each linked brand includes status, commission terms, bonus terms, month sales, owed and (for active links) active products |
 | `GET /api/v1/retailer/sales` | Retailer | `?limit=1..200` (default 50) → `{sales: [...]}` with brand/customer/product/commission |
-| `POST /api/v1/retailer/sales` | Retailer | `{brand_id, product_id, customer_email}` → `201 {purchase_id, customer_name, product_name, amount_paise, commission_paise, bonus_paise, month_sales_paise, bonus_threshold_paise, bonus_earned}`. Errors: `403 not_linked`, `404 not_found/customer_not_found`, `422 validation` |
+| `POST /api/v1/retailer/sales` | Retailer | `{brand_id, product_id, customer_email?, customer_phone?}` (at least one contact; email wins if both) → `201 {purchase_id, customer_name, product_name, amount_paise, commission_paise, bonus_paise, month_sales_paise, bonus_threshold_paise, bonus_earned}`. Errors: `403 not_linked`, `404 not_found/customer_not_found`, `422 validation` |
 | `GET /api/v1/retailer/earnings` | Retailer | `?status=owed\|paid\|all&limit=1..200` (default 100) → `{earnings: [...], totals: {owed_paise, paid_paise}}` |
 | `GET /api/v1/retailer/payouts` | Retailer | `?limit=1..200` (default 50) → `{payouts: [{id, brand_id, brand_name, amount_paise, reference, note, created_at, created_at_iso}]}` |
 
@@ -226,11 +227,13 @@ The existing Android customer API remains compatible:
 | `GET /api/v1/brands` | Customer bearer | `{brands: [...]}` |
 | `GET /api/v1/brands/{id}` | Customer bearer | `{brand, balance_paise, products}` |
 | `POST /api/v1/redeem` | Customer bearer | `{brand_id, product_id, credits_paise}` → redemption result |
-| `POST /api/v1/purchases` | Manufacturer `X-Api-Key` | `{customer_email, product_id}` → `201 {purchase_id, reward_paise, fee_paise, skipped}` |
+| `POST /api/v1/purchases` | Manufacturer `X-Api-Key` | `{customer_email?, customer_phone?, product_id}` (at least one contact; email wins if both) → `201 {purchase_id, reward_paise, fee_paise, skipped}` |
 
 ## Account password changes
 
 Brand, retailer and customer web accounts can change their password from their dashboard (brand `/brand/settings`, retailer `/retailer/earnings`, customer `/wallet`). The form posts `current_password` and `new_password` to `/brand/password`, `/retailer/password` or `/account/password` respectively; the current password is verified, the policy (8–128 characters) is enforced, all existing sessions for the account are revoked, and a fresh session is issued to the browser that made the change. Brand password changes are also written to the brand audit trail.
+
+Customer accounts created through Google or mobile sign-in have no password. A passwordless customer with a real email (for example a Google-created account with its verified email) can set a first password from the wallet's **Account security** card by posting only `new_password` to `/account/password`; the policy is enforced and all existing sessions are revoked before a fresh session is issued. Mobile-only customer accounts that use the internal placeholder email cannot set a password until they have a real email. Accounts that already have a password cannot use the first-password path and must supply `current_password`.
 
 ## Health and readiness
 

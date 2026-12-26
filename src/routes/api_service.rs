@@ -1048,7 +1048,10 @@ async fn mfr_purchases_list(
 
 #[derive(Deserialize)]
 struct PurchaseCreateReq {
+    #[serde(default)]
     customer_email: String,
+    #[serde(default)]
+    customer_phone: String,
     product_id: i64,
 }
 
@@ -1057,14 +1060,6 @@ async fn log_brand_purchase(
     brand_id: i64,
     req: PurchaseCreateReq,
 ) -> Result<Response, AppError> {
-    let email = req.customer_email.trim().to_lowercase();
-    if !auth::valid_email(&email) {
-        return Ok(json_error(
-            StatusCode::UNPROCESSABLE_ENTITY,
-            "validation",
-            "Enter a valid customer email",
-        ));
-    }
     if req.product_id <= 0 {
         return Ok(json_error(
             StatusCode::UNPROCESSABLE_ENTITY,
@@ -1072,22 +1067,21 @@ async fn log_brand_purchase(
             "product_id must be a positive integer",
         ));
     }
-    let customer_id: Option<i64> = sqlx::query_scalar("SELECT id FROM customers WHERE email = ?")
-        .bind(&email)
-        .fetch_optional(&state.pool)
-        .await?;
-    let Some(customer_id) = customer_id else {
-        return Ok(json_error(
-            StatusCode::NOT_FOUND,
-            "customer_not_found",
-            "No customer with that email",
-        ));
+    let customer = match auth::resolve_customer(
+        &state.pool,
+        Some(&req.customer_email),
+        Some(&req.customer_phone),
+    )
+    .await
+    {
+        Ok(customer) => customer,
+        Err(err) => return Ok(super::api::customer_lookup_error(err)),
     };
     match rewards::log_purchase(
         &state.pool,
         &state.cfg,
         brand_id,
-        customer_id,
+        customer.id,
         req.product_id,
         now_ts(),
     )
@@ -2049,7 +2043,10 @@ async fn ret_sales_list(
 struct RetailerSaleReq {
     brand_id: i64,
     product_id: i64,
+    #[serde(default)]
     customer_email: String,
+    #[serde(default)]
+    customer_phone: String,
 }
 
 async fn ret_sales_create(
@@ -2064,21 +2061,24 @@ async fn ret_sales_create(
             "brand_id and product_id must be positive integers",
         ));
     }
-    let email = req.customer_email.trim().to_lowercase();
-    if !auth::valid_email(&email) {
-        return Ok(json_error(
-            StatusCode::UNPROCESSABLE_ENTITY,
-            "validation",
-            "Enter a valid customer email",
-        ));
-    }
-    match retailers::log_sale(
+    let customer = match auth::resolve_customer(
+        &state.pool,
+        Some(&req.customer_email),
+        Some(&req.customer_phone),
+    )
+    .await
+    {
+        Ok(customer) => customer,
+        Err(err) => return Ok(super::api::customer_lookup_error(err)),
+    };
+    match retailers::log_sale_for_customer(
         &state.pool,
         &state.cfg,
         retailer.id,
         req.brand_id,
         req.product_id,
-        &email,
+        customer.id,
+        &customer.name,
         now_ts(),
     )
     .await
@@ -2403,6 +2403,7 @@ async fn mfr_customers_list(
             (needle.is_empty()
                 || c.name.to_lowercase().contains(&needle)
                 || c.email.to_lowercase().contains(&needle)
+                || c.phone.to_lowercase().contains(&needle)
                 || c.segment.to_lowercase().contains(&needle))
                 && (segment.is_empty()
                     || c.segment_key.to_lowercase() == segment

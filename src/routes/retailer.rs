@@ -827,7 +827,7 @@ async fn sell_page(
 #[derive(Deserialize)]
 struct SellForm {
     product_id: String,
-    customer_email: String,
+    customer_contact: String,
 }
 
 async fn sell_submit(
@@ -859,13 +859,33 @@ async fn sell_submit(
         ));
     };
 
-    match retailers::log_sale(
+    let customer = match auth::resolve_customer_contact(&state.pool, &form.customer_contact).await {
+        Ok(customer) => customer,
+        Err(auth::CustomerLookupError::Db(db_err)) => return Err(AppError(db_err.into())),
+        Err(auth::CustomerLookupError::NotFound) => {
+            return Ok(flash_redirect(
+                &state,
+                "/retailer/sell",
+                "No customer account uses that email or mobile number. Ask them to create a Sanchay account in the customer app first.",
+            ));
+        }
+        Err(_) => {
+            return Ok(flash_redirect(
+                &state,
+                "/retailer/sell",
+                "Enter the customer's email or mobile number.",
+            ));
+        }
+    };
+
+    match retailers::log_sale_for_customer(
         &state.pool,
         &state.cfg,
         retailer.id,
         brand_id,
         product_id,
-        &form.customer_email,
+        customer.id,
+        &customer.name,
         now_ts(),
     )
     .await
@@ -898,7 +918,7 @@ async fn sell_submit(
         | Err(RetailerError::Reward(RewardError::CustomerNotFound)) => Ok(flash_redirect(
             &state,
             "/retailer/sell",
-            "No customer account uses that email. Ask them to create a Sanchay account in the customer app first.",
+            "No customer account uses that email or mobile number. Ask them to create a Sanchay account in the customer app first.",
         )),
         Err(RetailerError::NotLinked) => Ok(flash_redirect(
             &state,

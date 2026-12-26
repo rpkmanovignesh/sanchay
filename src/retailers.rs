@@ -7,6 +7,7 @@
 
 use sqlx::{SqliteConnection, SqlitePool};
 
+use crate::auth;
 use crate::config::Config;
 use crate::models::{BrandRetailer, Retailer};
 use crate::money::{
@@ -25,7 +26,7 @@ pub const MAX_BONUS_THRESHOLD_PAISE: i64 = 100_000_000;
 pub enum RetailerError {
     #[error("this brand is not active on your retailer dashboard")]
     NotLinked,
-    #[error("no customer account uses that email")]
+    #[error("no customer account uses that email or mobile number")]
     CustomerNotFound,
     #[error(
         "that retailer is already on this programme — open their page to edit terms or resume"
@@ -488,26 +489,44 @@ pub async fn log_sale(
     retailer_id: i64,
     brand_id: i64,
     product_id: i64,
-    customer_email: &str,
+    customer_contact: &str,
     now: i64,
 ) -> Result<RetailerSale, RetailerError> {
-    let email = customer_email.trim().to_lowercase();
-    if email.is_empty() {
-        return Err(RetailerError::CustomerNotFound);
-    }
+    let customer = auth::resolve_customer_contact(pool, customer_contact)
+        .await
+        .map_err(|err| match err {
+            auth::CustomerLookupError::Db(db) => RetailerError::Db(db),
+            _ => RetailerError::CustomerNotFound,
+        })?;
+    log_sale_for_customer(
+        pool,
+        cfg,
+        retailer_id,
+        brand_id,
+        product_id,
+        customer.id,
+        &customer.name,
+        now,
+    )
+    .await
+}
 
+#[allow(clippy::too_many_arguments)]
+pub async fn log_sale_for_customer(
+    pool: &SqlitePool,
+    cfg: &Config,
+    retailer_id: i64,
+    brand_id: i64,
+    product_id: i64,
+    customer_id: i64,
+    customer_name: &str,
+    now: i64,
+) -> Result<RetailerSale, RetailerError> {
     let mut tx = pool.begin().await?;
 
     let link = active_link(&mut tx, brand_id, retailer_id)
         .await?
         .ok_or(RetailerError::NotLinked)?;
-
-    let customer: Option<(i64, String)> =
-        sqlx::query_as("SELECT id, name FROM customers WHERE email = ?")
-            .bind(&email)
-            .fetch_optional(&mut *tx)
-            .await?;
-    let (customer_id, customer_name) = customer.ok_or(RetailerError::CustomerNotFound)?;
 
     let logged = rewards::log_purchase_in_tx(
         &mut tx,
@@ -606,7 +625,7 @@ pub async fn log_sale(
     Ok(RetailerSale {
         purchase: logged,
         customer_id,
-        customer_name,
+        customer_name: customer_name.to_string(),
         product_name,
         amount_paise,
         commission_paise,

@@ -4,11 +4,11 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="description" content="Sanchay is one quiet wallet for the rewards you earn at brands and their retail counters. Each brand's credits stay separate and spendable only where you earned them.">
-  <meta name="theme-color" content="#F2F4F6">
+  <meta name="theme-color" content="#F4EFE5">
   <title>Sanchay — Every reward, in your name</title>
-  <link rel="icon" type="image/svg+xml" href="/static/favicon.svg?v=6">
+  <link rel="icon" type="image/svg+xml" href="/static/favicon.svg?v=7">
   <link rel="stylesheet" href="/static/app.css?v=5">
-  <link rel="stylesheet" href="/static/theme.css?v=3">
+  <link rel="stylesheet" href="/static/theme.css?v=5">
   <script src="/static/sanchay.js?v=5" defer></script>
   <script type="module" src="/static/firebase.js?v=1"></script>
 </head>
@@ -37,8 +37,8 @@
   <section class="site-wrap site-hero">
     <div class="site-hero-copy">
       <p class="docket"><span class="docket-no">Customer copy</span> One wallet — every brand, kept separate</p>
-      <h1 class="site-title">Every reward, in your name.</h1>
-      <p class="site-lede">A quiet place to see the credits you earn when you buy from brands and their linked retail counters. Every brand's balance stays its own slip — never pooled, never quietly spent somewhere else.</p>
+      <h1 class="site-title" aria-label="Every reward, in your name.">Every reward,<br>in <em>your name.</em></h1>
+      <p class="site-lede">A quiet place to see the credits you earn when you buy from brands and their linked retail counters. Every brand's balance stays its own page — never pooled, never quietly spent somewhere else.</p>
       <div class="site-actions">
         <a class="btn btn-pine" href="{{ customer_register }}">Open your wallet</a>
         <a class="btn btn-ghost" href="{{ customer_login }}">Log in</a>
@@ -50,59 +50,73 @@
       </ul>
     </div>
 
-    <figure class="slip-stack" aria-label="Specimen customer reward passbook slip">
-      <div class="slip-back" aria-hidden="true"></div>
-      <div class="reward-slip slip-flimsy">
-        <div class="slip-perf" aria-hidden="true"></div>
-        <div class="slip-head">
-          <div>
-            <span class="slip-org">Sanchay</span>
-            <span class="slip-kind">Customer copy — reward passbook</span>
+    <figure class="khata-stack" aria-label="Specimen customer reward khata">
+      <div class="khata-book">
+        <div class="khata-spine" aria-hidden="true">Sanchay · Reward Khata · 2026</div>
+        <div class="khata-page">
+          <span class="khata-ribbon" aria-hidden="true"></span>
+          <div class="khata-head">
+            <div>
+              <span class="khata-kicker">Customer copy · reward passbook</span>
+              <span class="khata-title">Meera Nair</span>
+            </div>
+            <div class="khata-folio"><span>Folio</span><strong>No. 0042</strong></div>
           </div>
-          <div class="slip-no"><span>No.</span><strong>0042</strong></div>
+          <div class="khata-meta">
+            <div><span>Holder since</span><strong>Nov 2026</strong></div>
+            <div><span>Brands held</span><strong>2 brands</strong></div>
+            <div><span>Last movement</span><strong>23 Dec</strong></div>
+          </div>
+          <div class="khata-table" role="table" aria-label="Specimen brand balances">
+            <div class="khata-row khata-row-head" role="row"><span role="columnheader">Date</span><span role="columnheader">Particulars</span><span class="khata-amt" role="columnheader">Amount</span></div>
+            <div class="khata-row" role="row"><span class="khata-date">01 Nov</span><span>Malt &amp; Moss · opening balance</span><span class="khata-amt">₹800.00</span></div>
+            <div class="khata-row" role="row"><span class="khata-date">21 Nov</span><span>Cold Brew Concentrate reward</span><span class="khata-amt plus">+₹39.00</span></div>
+            <div class="khata-row" role="row"><span class="khata-date">03 Dec</span><span>Copper Pour-Over Kettle reward</span><span class="khata-amt plus">+₹185.00</span></div>
+            <div class="khata-row" role="row"><span class="khata-date">13 Dec</span><span>Monsoon Malabar 1kg reward</span><span class="khata-amt plus">+₹168.00</span></div>
+            <div class="khata-row" role="row"><span class="khata-date">23 Dec</span><span>Redeemed at counter</span><span class="khata-amt minus">−₹390.00</span></div>
+          </div>
+          <div class="khata-total"><span>Kept separate — never pooled across brands</span><strong>₹802.00</strong></div>
+          <div class="khata-foot"><span>Specimen — demo brand data</span><span>Page 1 of 1</span></div>
+          <span class="khata-tag" aria-hidden="true"><span>Locked to one brand</span><strong>Malt &amp; Moss</strong></span>
+          <span class="khata-seal" aria-hidden="true">Yours<small>brand-locked</small></span>
         </div>
-        <div class="slip-meta">
-          <div><span>Party</span><strong>Meera Nair</strong></div>
-          <div><span>Holder since</span><strong>Nov 2026</strong></div>
-          <div><span>Balances</span><strong>2 brands</strong></div>
-        </div>
-        <div class="slip-table flimsy-ledger" role="table" aria-label="Specimen brand balances">
-          <div class="slip-row slip-row-head" role="row"><span role="columnheader">Brand</span><span role="columnheader">Last movement</span><span role="columnheader">Balance</span></div>
-          <div class="slip-row" role="row"><span class="ledger-brand">Malt &amp; Moss</span><span>Monsoon Malabar reward</span><span class="num">₹1,802.00</span></div>
-          <div class="slip-row" role="row"><span class="ledger-brand">Greenleaf Coffee</span><span>Win-back reward</span><span class="num">₹420.00</span></div>
-          <div class="slip-row" role="row"><span class="ledger-brand">Copper Kettle</span><span>Redeemed at counter</span><span class="num">₹0.00</span></div>
-        </div>
-        <div class="slip-total"><span>Kept separate — never pooled across brands</span><strong>₹2,222.00</strong></div>
-        <div class="slip-foot"><span>Specimen — demo brand data</span><span>Page 1 of 1</span></div>
-        <span class="stamp" aria-hidden="true">Yours<small>brand-locked</small></span>
       </div>
-      <figcaption>The pink sheet is your copy. Each brand writes its own line, and only the brand where you earned the credit can redeem it.</figcaption>
+      <figcaption>Your copy of the ledger. Each brand writes its own lines, and only the brand where you earned a credit can redeem it.</figcaption>
     </figure>
+  </section>
+
+  <section class="ledger-strip" aria-label="Reward programme facts">
+    <div class="site-wrap ledger-strip-inner">
+      <div class="ledger-fact"><span>Brand-locked credits</span><strong>Never pooled</strong></div>
+      <div class="ledger-fact"><span>Reward rule</span><strong>Percent or fixed</strong></div>
+      <div class="ledger-fact"><span>Win-back</span><strong>Fixed per brand</strong></div>
+      <div class="ledger-fact"><span>Every issuance</span><strong>A dated ledger line</strong></div>
+    </div>
   </section>
 
   <section class="site-band site-band-paper" id="wallet">
     <div class="site-wrap">
       <header class="band-head">
         <p class="docket"><span class="docket-no">Slip 02</span> The wallet</p>
-        <h2 class="site-h2">One place to look. Every brand on its own page.</h2>
+        <h2 class="site-h2">One place to look. Every brand on its <em>own page.</em></h2>
         <p class="site-section-lede">No points math and no mystery balances. Sanchay shows what each brand owes you, what you've redeemed, and which credits are closest to expiry.</p>
       </header>
 
       <div class="c-wallet-grid">
         <article class="c-wallet-card">
-          <span class="c-card-no">01</span>
-          <h3>A separate slip per brand</h3>
+          <span class="c-card-no" aria-hidden="true">01</span>
+          <h3>A separate ledger per brand</h3>
           <p>Balances from different brands never mix. A credit from one brand can only be used on that brand's products.</p>
         </article>
         <article class="c-wallet-card">
-          <span class="c-card-no">02</span>
+          <span class="c-card-no" aria-hidden="true">02</span>
           <h3>Rewards written automatically</h3>
           <p>When a counter logs your purchase, the reward is calculated by the brand's rule — percent or fixed — and recorded in your wallet.</p>
         </article>
         <article class="c-wallet-card">
-          <span class="c-card-no">03</span>
+          <span class="c-card-no" aria-hidden="true">03</span>
           <h3>Redeem where it was earned</h3>
-          <p>Explore the brands in your wallet, pick the reward you want to use at the counter, and watch the balance update on your slip.</p>
+          <p>Explore the brands in your wallet, pick the reward you want to use at the counter, and watch the balance update on your page.</p>
         </article>
       </div>
     </div>
@@ -126,7 +140,7 @@
         <article class="flow-step">
           <span class="flow-step-num">02</span>
           <div>
-            <h3>The reward lands on its own slip</h3>
+            <h3>The reward lands on its own page</h3>
             <p>The brand's rule and monthly budget decide the reward. It appears in your wallet as a new line under that brand only.</p>
           </div>
         </article>
@@ -141,11 +155,45 @@
     </div>
   </section>
 
+  <section class="site-band site-band-blush">
+    <div class="site-wrap statement-grid">
+      <div class="statement-lead">
+        <p class="docket"><span class="docket-no">Slip 04</span> What stays yours</p>
+        <span class="statement-mark" aria-hidden="true">“</span>
+        <h2 class="site-h2">A reward is a promise. <em>We write it down.</em></h2>
+        <p>Sanchay is built around a simple rule: a reward belongs to the person who earned it, for the brand that made the promise. Everything else follows from that.</p>
+      </div>
+      <div class="creed-grid">
+        <article class="creed-item">
+          <span>01</span>
+          <div>
+            <h3>Never pooled</h3>
+            <p>Credits from one brand are never used to pay for another. Your Malt &amp; Moss balance stays a Malt &amp; Moss balance.</p>
+          </div>
+        </article>
+        <article class="creed-item">
+          <span>02</span>
+          <div>
+            <h3>Never guessed</h3>
+            <p>Each reward is worked out from the brand's published rule — a percent of the price or a fixed amount — not a surprise points conversion.</p>
+          </div>
+        </article>
+        <article class="creed-item">
+          <span>03</span>
+          <div>
+            <h3>Never hidden</h3>
+            <p>Every credit, redemption and expiry shows up as a dated line, so you can check what you're owed at any time.</p>
+          </div>
+        </article>
+      </div>
+    </div>
+  </section>
+
   <section class="site-band site-band-ink" id="signin">
     <div class="site-wrap site-split c-signin">
       <div>
-        <p class="docket docket-light"><span class="docket-no">Slip 04</span> Signing in</p>
-        <h2 class="site-h2 site-h2-light">The way in that suits you.</h2>
+        <p class="docket docket-light"><span class="docket-no">Slip 05</span> Signing in</p>
+        <h2 class="site-h2 site-h2-light">The way in that <em>suits you.</em></h2>
         <p class="site-mfr-lede">Create one account and use it across the web and the Android app. Depending on what this deployment has enabled, you can sign in with an email and password, with Google, or with a one-time code sent by mobile.</p>
         <div class="site-actions site-actions-light">
           <a class="btn btn-light" href="{{ customer_register }}">Create your account</a>
@@ -184,8 +232,8 @@
   <section class="site-band site-band-paper" id="partners">
     <div class="site-wrap site-split c-partner-band">
       <div>
-        <p class="docket"><span class="docket-no">Slip 05</span> For brands &amp; retail counter</p>
-        <h2 class="site-h2">Run the rewards programme on its own desk.</h2>
+        <p class="docket"><span class="docket-no">Slip 06</span> For brands &amp; retail counters</p>
+        <h2 class="site-h2">Run the rewards programme on its <em>own desk.</em></h2>
         <p class="site-section-lede">This is the customer wallet. Brands and retailers have a separate partner site for programme rules, budgets, retail links, commissions, payouts and the sealed JSON API.</p>
         <div class="site-actions">
           <a class="btn btn-pine" href="{{ partner_home }}">Visit the partner site</a>
@@ -204,12 +252,25 @@
           <div><dt>Shared</dt><dd>Credits &amp; ledger</dd></div>
         </dl>
         <ul class="site-quote-feed">
-          <li><span class="dot dot-saffron"></span><div><strong>You hold the flimsy</strong><span>Credits locked to each brand</span></div></li>
-          <li><span class="dot dot-pine"></span><div><strong>Brands hold the original</strong><span>Rules, budgets and win-back</span></div></li>
+          <li><span class="dot dot-saffron"></span><div><strong>You hold the wallet</strong><span>Credits locked to each brand</span></div></li>
+          <li><span class="dot dot-pine"></span><div><strong>Brands hold the rules</strong><span>Budgets, win-back and fees</span></div></li>
           <li><span class="dot dot-pine"></span><div><strong>Shops hold the counter</strong><span>Attributed sales and commissions</span></div></li>
         </ul>
         <div class="quote-slip-foot"><span>Two separate front doors</span><a class="text-link" href="{{ partner_home }}">Open partner site</a></div>
       </aside>
+    </div>
+  </section>
+
+  <section class="site-band site-band-quiet" aria-label="Open your wallet">
+    <div class="site-wrap site-cta">
+      <div>
+        <p class="docket"><span class="docket-no">Slip 07</span> Begin with one purchase</p>
+        <h2 class="site-h2">Your next reward starts with a <em>single line.</em></h2>
+      </div>
+      <div class="site-cta-side">
+        <p>Create your wallet, buy from a participating brand or linked counter, and watch the first credit appear under its own name.</p>
+        <a class="btn btn-pine" href="{{ customer_register }}">Open your wallet</a>
+      </div>
     </div>
   </section>
 </main>

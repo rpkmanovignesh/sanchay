@@ -87,7 +87,7 @@
         <div class="flag-head">
           <div class="flag-who">
             <strong>{{ f.name }}</strong>
-            <span class="muted small">{{ f.email }}</span>
+            <span class="muted small">{{ f.contact }}</span>
           </div>
           <span class="pill {% if f.sent %}pill-pine{% else %}pill-marigold{% endif %}">{{ f.status }}</span>
         </div>
@@ -126,13 +126,13 @@
     {% if has_sent %}
     <div class="table-scroll">
       <table class="ledger">
-        <thead><tr><th>When</th><th>Customer</th><th>Email</th><th class="num">Reward</th></tr></thead>
+        <thead><tr><th>When</th><th>Customer</th><th>Contact</th><th class="num">Reward</th></tr></thead>
         <tbody>
           {% for s in sent %}
           <tr>
             <td class="muted nowrap">{{ s.when }}</td>
             <td><strong>{{ s.customer }}</strong></td>
-            <td class="muted">{{ s.email }}</td>
+            <td class="muted">{{ s.contact }}</td>
             <td class="num"><span class="credit">+{{ s.amount }}</span></td>
           </tr>
           {% endfor %}

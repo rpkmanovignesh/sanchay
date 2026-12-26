@@ -65,7 +65,7 @@
     </div>
     <form method="get" action="/brand/customers" class="search-row">
       <label class="field">
-        <span>Name, email, segment or risk band</span>
+        <span>Name, email/mobile, segment or risk band</span>
         <input class="input" type="search" name="q" value="{{ query }}" placeholder="e.g. Meera, at risk, champions">
       </label>
       <div class="search-actions">
@@ -97,7 +97,7 @@
         <tbody>
           {% for c in customers %}
           <tr id="customer-{{ c.id }}">
-            <td><strong>{{ c.name }}</strong><span class="sub">{{ c.email }}</span></td>
+            <td><strong>{{ c.name }}</strong><span class="sub">{{ c.contact }}</span></td>
             <td><div class="pill-stack"><span class="pill {{ c.segment_class }}">{{ c.segment }}</span><span class="pill {{ c.risk_class }}" title="{{ c.risk_title }}">{{ c.risk }}</span></div></td>
             <td class="num">{{ c.purchases }}</td>
             <td class="num">{{ c.spend }}</td>

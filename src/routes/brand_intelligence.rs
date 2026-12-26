@@ -20,6 +20,7 @@ use crate::intelligence::{
     WinbackDecision, WinbackPolicy,
 };
 use crate::money::{format_paise, format_percent, input_value, parse_rupees};
+use crate::oauth;
 use crate::rewards::{self, AdjustError};
 use crate::timeutil::{fmt_date, fmt_datetime, fmt_month_label, month_key, now_ts};
 use crate::AppState;
@@ -212,7 +213,7 @@ struct ProductRow {
 
 struct WinbackRow {
     name: String,
-    email: String,
+    contact: String,
     status_label: String,
     status_class: &'static str,
     churn: String,
@@ -285,7 +286,7 @@ struct SegmentRow {
 
 struct RiskRow {
     name: String,
-    email: String,
+    contact: String,
     segment: String,
     risk: String,
     band: String,
@@ -422,7 +423,7 @@ fn winback_row(d: &WinbackDecision) -> WinbackRow {
     };
     WinbackRow {
         name: d.name.clone(),
-        email: d.email.clone(),
+        contact: oauth::customer_contact(&d.email, &d.phone),
         status_label: status_label.to_string(),
         status_class,
         churn: format!("{:.0}%", d.churn_probability * 100.0),
@@ -550,7 +551,7 @@ async fn intelligence_page(
         .take(8)
         .map(|c| RiskRow {
             name: c.name.clone(),
-            email: c.email.clone(),
+            contact: oauth::customer_contact(&c.email, &c.phone),
             segment: c.segment.clone(),
             risk: risk_percent(c.churn_probability),
             band: c.risk_band.clone(),
@@ -782,7 +783,7 @@ struct CustomersPage {
 struct CustomerRow {
     id: i64,
     name: String,
-    email: String,
+    contact: String,
     segment: String,
     segment_class: &'static str,
     risk: String,
@@ -841,6 +842,7 @@ async fn customers_page(
             needle.is_empty()
                 || c.name.to_lowercase().contains(&needle)
                 || c.email.to_lowercase().contains(&needle)
+                || c.phone.to_lowercase().contains(&needle)
                 || c.segment.to_lowercase().contains(&needle)
                 || c.risk_band.to_lowercase().contains(&needle)
         })
@@ -857,7 +859,7 @@ async fn customers_page(
         .map(|c| CustomerRow {
             id: c.customer_id,
             name: c.name.clone(),
-            email: c.email.clone(),
+            contact: oauth::customer_contact(&c.email, &c.phone),
             segment: c.segment.clone(),
             segment_class: segment_pill(&c.segment_key),
             risk: risk_percent(c.churn_probability),
@@ -1257,6 +1259,7 @@ type PurchaseExportRow = (
     Option<String>,
     Option<i64>,
     Option<i64>,
+    String,
 );
 
 async fn export_purchases(
@@ -1265,7 +1268,7 @@ async fn export_purchases(
 ) -> Result<Response, AppError> {
     let rows: Vec<PurchaseExportRow> = sqlx::query_as(
         "SELECT p.purchased_at, c.name, c.email, pr.name, p.amount_paise, p.credits_applied_paise,
-                r.name, l.amount_paise, f.fee_paise
+                r.name, l.amount_paise, f.fee_paise, c.phone
          FROM purchases p
          JOIN customers c ON c.id = p.customer_id
          JOIN products pr ON pr.id = p.product_id
@@ -1279,20 +1282,26 @@ async fn export_purchases(
     .fetch_all(&state.pool)
     .await?;
     let mut out = String::from(
-        "timestamp_iso,customer,email,product,amount_paise,credits_applied_paise,retailer,reward_paise,fee_paise\n",
+        "timestamp_iso,customer,email,product,amount_paise,credits_applied_paise,retailer,reward_paise,fee_paise,phone\n",
     );
-    for (at, customer, email, product, amount, credits, retailer, reward, fee) in rows {
+    for (at, customer, email, product, amount, credits, retailer, reward, fee, phone) in rows {
+        let email = if oauth::is_placeholder_email(&email) {
+            ""
+        } else {
+            email.as_str()
+        };
         out.push_str(&format!(
-            "{},{},{},{},{},{},{},{},{}\n",
+            "{},{},{},{},{},{},{},{},{},{}\n",
             crate::timeutil::iso(at),
             csv_escape(&customer),
-            csv_escape(&email),
+            csv_escape(email),
             csv_escape(&product),
             amount,
             credits,
             csv_escape(retailer.as_deref().unwrap_or("")),
             reward.map(|v| v.to_string()).unwrap_or_default(),
-            fee.map(|v| v.to_string()).unwrap_or_default()
+            fee.map(|v| v.to_string()).unwrap_or_default(),
+            csv_escape(&phone),
         ));
     }
     Ok(csv_response("sanchay-purchases.csv", out))
@@ -1305,11 +1314,11 @@ async fn export_customers(
     let now = now_ts();
     let report = intelligence::build_report(&state.pool, &brand, &state.cfg, now).await?;
     let mut out = String::from(
-        "customer_id,name,email,segment,purchase_count,total_spend_paise,avg_order_paise,credit_balance_paise,last_purchase_at,days_since_last,median_gap_days,churn_probability,risk_band,projected_180d_value_paise,favourite_product\n",
+        "customer_id,name,email,segment,purchase_count,total_spend_paise,avg_order_paise,credit_balance_paise,last_purchase_at,days_since_last,median_gap_days,churn_probability,risk_band,projected_180d_value_paise,favourite_product,phone\n",
     );
     for c in &report.customers {
         out.push_str(&format!(
-            "{},{},{},{},{},{},{},{},{},{:.1},{:.1},{:.3},{},{},{}\n",
+            "{},{},{},{},{},{},{},{},{},{:.1},{:.1},{:.3},{},{},{},{}\n",
             c.customer_id,
             csv_escape(&c.name),
             csv_escape(&c.email),
@@ -1326,7 +1335,8 @@ async fn export_customers(
             c.churn_probability,
             c.risk_band,
             c.clv_180_paise,
-            csv_escape(&c.favourite_product)
+            csv_escape(&c.favourite_product),
+            csv_escape(&c.phone),
         ));
     }
     Ok(csv_response("sanchay-customers.csv", out))

@@ -12,6 +12,7 @@ use sha2::{Digest, Sha256};
 use sqlx::SqlitePool;
 
 use crate::models::{Brand, Customer};
+use crate::oauth;
 use crate::timeutil::{now_ts, DAY};
 
 /// OWASP-recommended Argon2id parameters (19 MiB, 2 iterations, 1 lane).
@@ -396,6 +397,135 @@ impl LoginLimiter {
     }
 }
 
+pub(crate) fn password_sql(kind: &str) -> Option<(&'static str, &'static str)> {
+    match kind {
+        "brand" => Some((
+            "SELECT password_hash FROM brands WHERE id = ?",
+            "UPDATE brands SET password_hash = ? WHERE id = ?",
+        )),
+        "retailer" => Some((
+            "SELECT password_hash FROM retailers WHERE id = ?",
+            "UPDATE retailers SET password_hash = ? WHERE id = ?",
+        )),
+        "customer" => Some((
+            "SELECT password_hash FROM customers WHERE id = ?",
+            "UPDATE customers SET password_hash = ? WHERE id = ?",
+        )),
+        _ => None,
+    }
+}
+
+/// Add a first password to an existing passwordless account (for example a
+/// Google-only customer with a verified email), revoking existing sessions.
+/// Accounts that already have a password must use `change_password` instead.
+pub async fn set_password(
+    pool: &SqlitePool,
+    kind: &str,
+    id: i64,
+    new_password: &str,
+) -> Result<(), PasswordChangeError> {
+    if new_password.len() > 1024 {
+        return Err(PasswordChangeError::Incorrect);
+    }
+    if let Some(problem) = password_problem(new_password) {
+        return Err(PasswordChangeError::Weak(problem));
+    }
+    let Some((hash_sql, update_sql)) = password_sql(kind) else {
+        return Err(PasswordChangeError::Incorrect);
+    };
+    let mut tx = pool.begin().await?;
+    let hash: Option<String> = sqlx::query_scalar(hash_sql)
+        .bind(id)
+        .fetch_optional(&mut *tx)
+        .await?;
+    let Some(hash) = hash else {
+        return Err(PasswordChangeError::Incorrect);
+    };
+    if !hash.is_empty() {
+        return Err(PasswordChangeError::Incorrect);
+    }
+    let new_hash = hash_password(new_password).map_err(|_| PasswordChangeError::Incorrect)?;
+    sqlx::query(update_sql)
+        .bind(&new_hash)
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query("DELETE FROM sessions WHERE user_kind = ? AND user_id = ?")
+        .bind(kind)
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    Ok(())
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum CustomerLookupError {
+    #[error("Provide a customer email or mobile number")]
+    MissingContact,
+    #[error("Enter a valid customer email address")]
+    InvalidEmail,
+    #[error("{0}")]
+    InvalidPhone(String),
+    #[error("No customer with that email or mobile number")]
+    NotFound,
+    #[error("database error: {0}")]
+    Db(#[from] sqlx::Error),
+}
+
+pub async fn customer_by_phone(pool: &SqlitePool, phone: &str) -> sqlx::Result<Option<Customer>> {
+    sqlx::query_as::<_, Customer>(
+        "SELECT id, name, email, phone, password_hash, created_at FROM customers WHERE phone = ?",
+    )
+    .bind(phone)
+    .fetch_optional(pool)
+    .await
+}
+
+/// Resolve a customer by email or mobile number (email wins when both are
+/// supplied). Phone numbers are normalised to E.164 before lookup.
+pub async fn resolve_customer(
+    pool: &SqlitePool,
+    email: Option<&str>,
+    phone: Option<&str>,
+) -> Result<Customer, CustomerLookupError> {
+    let email = email.unwrap_or("").trim();
+    let phone = phone.unwrap_or("").trim();
+    if email.is_empty() && phone.is_empty() {
+        return Err(CustomerLookupError::MissingContact);
+    }
+    if !email.is_empty() {
+        let email = email.to_lowercase();
+        if !valid_email(&email) || oauth::is_placeholder_email(&email) {
+            return Err(CustomerLookupError::InvalidEmail);
+        }
+        return customer_by_email(pool, &email)
+            .await?
+            .ok_or(CustomerLookupError::NotFound);
+    }
+    let phone = oauth::normalize_phone(phone).map_err(CustomerLookupError::InvalidPhone)?;
+    customer_by_phone(pool, &phone)
+        .await?
+        .ok_or(CustomerLookupError::NotFound)
+}
+
+/// Resolve a single form contact field that may contain an email address or a
+/// mobile number.
+pub async fn resolve_customer_contact(
+    pool: &SqlitePool,
+    contact: &str,
+) -> Result<Customer, CustomerLookupError> {
+    let contact = contact.trim();
+    if contact.is_empty() {
+        return Err(CustomerLookupError::MissingContact);
+    }
+    if contact.contains('@') {
+        resolve_customer(pool, Some(contact), None).await
+    } else {
+        resolve_customer(pool, None, Some(contact)).await
+    }
+}
+
 /// Validate registration passwords. Returns a user-facing problem when weak.
 pub fn password_problem(password: &str) -> Option<&'static str> {
     if password.len() < 8 {
@@ -435,21 +565,7 @@ pub async fn change_password(
     if let Some(problem) = password_problem(new_password) {
         return Err(PasswordChangeError::Weak(problem));
     }
-    let (hash_sql, update_sql) = match kind {
-        "brand" => (
-            "SELECT password_hash FROM brands WHERE id = ?",
-            "UPDATE brands SET password_hash = ? WHERE id = ?",
-        ),
-        "retailer" => (
-            "SELECT password_hash FROM retailers WHERE id = ?",
-            "UPDATE retailers SET password_hash = ? WHERE id = ?",
-        ),
-        "customer" => (
-            "SELECT password_hash FROM customers WHERE id = ?",
-            "UPDATE customers SET password_hash = ? WHERE id = ?",
-        ),
-        _ => return Err(PasswordChangeError::Incorrect),
-    };
+    let (hash_sql, update_sql) = password_sql(kind).ok_or(PasswordChangeError::Incorrect)?;
     let mut tx = pool.begin().await?;
     let hash: Option<String> = sqlx::query_scalar(hash_sql)
         .bind(id)
@@ -564,19 +680,34 @@ async fn link_identity(
     Ok(())
 }
 
-/// Find the customer for a verified Google account, linking by email when the
-/// account already exists, or creating a passwordless customer on first sight.
+#[derive(Debug, thiserror::Error)]
+pub enum GoogleCustomerError {
+    #[error("an account with this email already uses a password")]
+    EmailUsesPassword,
+    #[error(transparent)]
+    Other(#[from] anyhow::Error),
+    #[error(transparent)]
+    Db(#[from] sqlx::Error),
+}
+
+/// Find the customer for a verified Google account, linking by email only when
+/// the existing account has no password (preventing unverified-email
+/// pre-linking to a password account), or creating a passwordless customer on
+/// first sight.
 pub async fn find_or_create_google_customer(
     pool: &SqlitePool,
     subject: &str,
     email: &str,
     name: &str,
-) -> anyhow::Result<Customer> {
+) -> Result<Customer, GoogleCustomerError> {
     if let Some(existing) = customer_by_identity(pool, "google", subject).await? {
         return Ok(existing);
     }
     let email = email.trim().to_lowercase();
     if let Some(existing) = customer_by_email(pool, &email).await? {
+        if !existing.password_hash.is_empty() {
+            return Err(GoogleCustomerError::EmailUsesPassword);
+        }
         link_identity(pool, existing.id, "google", subject, &email).await?;
         return Ok(existing);
     }
@@ -601,9 +732,12 @@ pub async fn find_or_create_google_customer(
     .fetch_one(pool)
     .await?;
     link_identity(pool, customer_id, "google", subject, &email).await?;
-    load_customer(pool, customer_id)
-        .await
-        .ok_or_else(|| anyhow::anyhow!("customer vanished after Google sign-up"))
+    match load_customer(pool, customer_id).await {
+        Some(customer) => Ok(customer),
+        None => Err(GoogleCustomerError::Other(anyhow::anyhow!(
+            "customer vanished after Google sign-up"
+        ))),
+    }
 }
 
 /// Find or create the passwordless customer bound to a verified mobile number.

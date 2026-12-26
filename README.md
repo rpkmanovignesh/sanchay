@@ -8,7 +8,7 @@ It also runs a **retailer channel**: invite retail shops by email on per-link co
 
 Customers get one quiet place to see balances across brands, mobile web and native Android — each brand's credits separate, never pooled, only spendable where they were earned.
 
-- **Backend:** Rust (Axum 0.8), SQLite (SQLite only — no external database server), server-rendered Askama templates, self-hosted Bricolage Grotesque + Instrument Sans, light theme only.
+- **Backend:** Rust (Axum 0.8), SQLite (SQLite only — no external database server), server-rendered Askama templates, self-hosted Fraunces + Instrument Sans + Bricolage Grotesque, light "Pressroom Ledger" theme only.
 - **Brand desk:** professional desktop web dashboard (overview, purchases, products, win-back, customers, intelligence, platform fees, audit trail, settings, retailers, CSV exports).
 - **Retailer desk:** desktop web dashboard for linked shops (overview, attributed sales, earnings, payouts).
 - **Customer app:** mobile-first web app plus a native Kotlin / Jetpack Compose Android app.
@@ -60,9 +60,10 @@ Email + password works out of the box. Google and mobile-number sign-in stay hid
 
 How it behaves:
 
-- **Google**: authorisation-code flow with PKCE (S256) and a single-use state stored hashed in `oauth_states` and bound to an `HttpOnly` cookie. Customers are matched by verified Google email or created on first sign-in (verified email required). Brand and retailer portals only sign in existing accounts whose verified email matches.
-- **Mobile (customer portal)**: numbers are normalised to E.164 (10-digit Indian numbers gain `+91`). A 6-digit code is stored only as a salted SHA-256 hash, expires in 10 minutes, allows 5 attempts, and is rate-limited. Mobile-only customers get a reserved placeholder email internally and their phone number is used as the public contact everywhere.
-- **Adding methods**: passwordless accounts (Google or mobile) can add an email + password later using the same verified email; until then they have no password hash, and password login explains that clearly.
+- **Google**: authorisation-code flow with PKCE (S256) and a single-use state stored hashed in `oauth_states` and bound to an `HttpOnly` cookie. Customers are matched by verified Google email or created on first sign-in (verified email required). An existing customer account that already has a password is refused with a message to use email + password instead — Google is never silently linked into a password account. Brand and retailer portals only sign in existing accounts whose verified email matches.
+- **Mobile (customer portal)**: numbers are normalised to E.164 (10-digit Indian numbers gain `+91`). A 6-digit code is stored only as a salted SHA-256 hash, expires in 10 minutes, allows 5 attempts, and is rate-limited. The phone number is carried between the code request and verification in an `HttpOnly` cookie rather than in the redirect URL. Mobile-only customers get a reserved placeholder email internally; it is hidden from the UI, JSON API and CSV exports, and their mobile number is used wherever a customer contact is shown.
+- **Adding methods**: customer accounts created with Google (or otherwise passwordless) can set a first password from **Wallet → Account security** when they have a real email; the new password policy is enforced and other sessions are signed out. Mobile-only accounts need a verified email before email/password sign-in can be added. Until a password is set, password login explains that the account uses Google or mobile sign-in.
+- **Customer lookup**: brand purchase logging and retailer Sell (web forms and JSON purchase APIs) accept a customer email or mobile number; numbers are normalised to E.164. Dashboards, win-back and intelligence show whichever contact the customer has; purchases and customers CSV exports include a separate `phone` column and leave the internal placeholder email blank.
 
 If `GOOGLE_*` or Twilio variables are missing, the corresponding buttons are hidden and direct hits to `/auth/google/start` redirect with an explanatory message instead of erroring.
 
@@ -128,7 +129,7 @@ src/
   timeutil.rs    unix-second date helpers
 migrations/      SQLite schema (0001_init, 0002_retailers, 0003_security, 0004_intelligence_audit)
 templates/       Askama templates — consumer landing, partner landing, brand desk, retailer desk, mobile web
-static/          Counter Slip CSS, icons sprite, small progressive-enhancement script, self-hosted fonts, SVG mark/favicon
+static/          Pressroom Ledger CSS (theme.css over app.css), icons sprite, small progressive-enhancement script, Firebase telemetry snippet, self-hosted fonts, SVG mark/favicon
 docs/API.md      manufacturer, retailer, customer and PQC API reference
 SECURITY.md      security controls, PQC protocol and production checklist
 tests/           integration tests against real temporary SQLite DBs
@@ -150,7 +151,7 @@ Dockerfile, docker-compose.yml
 - **Reward settings**: percent (basis points, accepts `7.5`) or fixed (rupees) rule, monthly budget, per-customer monthly cap, fixed win-back reward, credit expiry days, and retailer programme defaults. Shows only the active API key prefix and has a **Rotate API key** button (new key shown once; old keys revoked).
 - **Win-back**: overdue customers with the model's risk score, days since last purchase, usual gap and the plain-English reason; learned win-back policy card (uplift, success rate, cooldown/frequency limits, eligible vs suppressed counts), per-customer model verdict (eligible, cooldown, frequency cap, below value bar) with expected value and net after reward, current budget-fit plan with **Apply recommended plan**, status per customer (sent, or waiting on budget / cap / next run), table of win-back rewards sent and **Run check now** button.
 - **Intelligence**: churn model card (algorithm, version, training samples, AUC/accuracy/precision/recall/F1 and tuned threshold, logistic feature weights), portfolio metrics, sales-response forecast card (next 30/90-day sales, MAPE, MAE, R², confidence and learned reward economics), **budget autopilot** plan (low/high/balanced verdict, exact recommended budget/cap/win-back amounts, projected reward spend, platform fees, ROAS and win-back lift, reasons, one-click apply), product demand and frequency table (units, buyers, repeat buyers, orders/buyer, frequency, revenue, share, growth, 30-day forecast and top buyers), win-back decision list, budget run-rate forecast, RFM segments, top-risk customers, product affinity pairs, anomaly alerts and prioritised recommendations; **Retrain model** button retrains all three learned models.
-- **Customers**: searchable customer list with segment, churn-risk band, spend, brand balance, predicted next purchase and CLV, plus **manual credit adjustment** (credit or debit with a reason) recorded as an append-only `adjusted` ledger row — separated from the reward budget and platform fees.
+- **Customers**: searchable customer list (name, email/mobile, segment, risk band) with segment, churn-risk band, spend, brand balance, predicted next purchase and CLV, plus **manual credit adjustment** (credit or debit with a reason) recorded as an append-only `adjusted` ledger row — separated from the reward budget and platform fees.
 - **Platform fees**: fees owed at the configured rate (`PLATFORM_FEE_BPS`), totals, monthly breakdown with effective rate and recent fee records.
 - **Audit trail**: append-only log of consequential brand actions (settings, API keys, products, purchases, win-backs, retailer terms/status/payouts, manual adjustments, model retraining, password changes).
 - **CSV exports**: purchases, customers and platform fees (`/brand/export/{purchases,customers,fees}.csv`).
@@ -166,7 +167,8 @@ Dockerfile, docker-compose.yml
 **Security & cryptography**
 - Passwords: Argon2id with per-password salts; constant-work dummy verify for unknown login emails.
 - Sessions & API keys: only SHA-256 domain-separated digests are stored. API keys are `sk_brand_…` / `sk_ret_…`, listed only by prefix, revocable, and scoped to their principal.
-- Headers on every response: strict CSP (`script-src 'self'` plus allowlisted Firebase/Analytics origins for telemetry), `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, Referrer-Policy, Permissions-Policy, COOP/CORP, `Cache-Control: no-store` (static assets cacheable), HSTS over HTTPS.
+- Sign-in hardening: Google sign-in refuses existing password accounts instead of auto-linking; passwordless customers can set a first password from the wallet; mobile OTP keeps the phone number in an `HttpOnly` cookie rather than the redirect URL; customer lookup supports normalised E.164 mobile numbers while hiding the internal placeholder email from UI, JSON and CSV output.
+- Headers on every response: strict CSP (`script-src 'self'` plus a deliberate pinned Firebase SDK/Analytics allowlist for telemetry; no inline scripts or styles), `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, Referrer-Policy, Permissions-Policy, COOP/CORP, `Cache-Control: no-store` (static assets cacheable), HSTS over HTTPS.
 - Transport: HTTPS redirect with `COOKIE_SECURE=true` / `FORCE_HTTPS=true`, Host header validation, 160 KiB body limit, 20-second timeout, per-IP rate buckets, per-account login lockout.
 - Database: SQLite `secure_delete=ON`, WAL, foreign keys, all queries bound; legacy plaintext brand API keys are migrated to hashes on startup and legacy sessions are invalidated.
 - **Post-quantum cryptography:** hybrid `X25519 + ML-KEM-768` KEM (FIPS 203) with `XChaCha20-Poly1305` via `pqc-kem`. Published at `GET /api/v1/security/pqc`; API clients may seal request bodies with `X-Sanchay-PQC: sealed` (AAD binds method + path) and request sealed responses with an ephemeral `X-Sanchay-PQC-Response-Key`. Server key comes from `SANCHAY_PQC_SECRET_KEY` / `PQC_KEY_FILE` or is ephemeral for local dev. See [`docs/API.md`](docs/API.md#post-quantum-transport-envelopes) and [`SECURITY.md`](SECURITY.md).
@@ -178,9 +180,10 @@ Dockerfile, docker-compose.yml
 
 **Customer mobile web**
 - Register / log in with email + password, Google, or a mobile number OTP (each method appears when configured).
+- Google-created customers with a verified email can set their first password from the wallet's Account security card.
 - **Wallet**: one card per brand the customer has activity with — balance in ₹ with Indian digit grouping, four most recent ledger entries, link to spend at that brand. No cross-brand total anywhere.
 - **Explore / Shop**: all brands, product list per brand, redeem form prefilled with `min(balance, price)`, clear flash feedback (credits spent, card amount, credits earned back, or why a reward was skipped).
-- Mobile-first light UI with bottom tab bar, safe-area padding, self-hosted fonts.
+- Mobile-first light "Pressroom Ledger" UI with bottom tab bar, safe-area padding, self-hosted fonts.
 
 **Native Android customer app** (`android/`)
 - Kotlin 2.0.21, Jetpack Compose Material 3, AGP 8.7.3, Gradle 8.9, minSdk 26 / targetSdk 35.
@@ -273,7 +276,7 @@ Base URL `http://localhost:8080`. Requests and responses are JSON. Errors look l
 | `GET /api/v1/brands` | Bearer | `{brands: [{id, name, slug, product_count, balance_paise}]}` |
 | `GET /api/v1/brands/{id}` | Bearer | `{brand: {id, name, slug}, balance_paise, products: [{id, name, price_paise}]}` |
 | `POST /api/v1/redeem` | Bearer | `{brand_id, product_id, credits_paise}` → `{purchase_id, product_name, spent_paise, earned_paise, cash_paise, balance_paise, skipped}`; `409 insufficient_balance`, `422 invalid_credits` / `credits_exceed_price`, `404 not_found` |
-| `POST /api/v1/purchases` | `X-Api-Key` | `{customer_email, product_id}` → `201 {purchase_id, reward_paise, fee_paise, skipped}` (skipped is a reason code or null) |
+| `POST /api/v1/purchases` | `X-Api-Key` | `{customer_email?, customer_phone?, product_id}` (at least one contact; email wins if both) → `201 {purchase_id, reward_paise, fee_paise, skipped}` (skipped is a reason code or null) |
 
 **Manufacturer & retailer API service:**
 
@@ -353,7 +356,7 @@ The web surfaces (landing page, brand desk, retailer desk and customer web app) 
 
 - `static/firebase.js` holds the Firebase web config (public client configuration — not a credential) and initialises `firebase/app` plus `firebase/analytics` (measurement ID `G-Z5MCS67Q8N`) using pinned ES modules from `https://www.gstatic.com/firebasejs/13.5.1/`.
 - Every base/auth template loads it as `<script type="module" src="/static/firebase.js?v=1">`; the asset is embedded in the binary like the other static files.
-- `src/routes/mod.rs` allowlists only the origins needed by the Firebase SDK and Google Analytics in the CSP (`script-src`, `connect-src`, `img-src`); inline scripts remain forbidden.
+- `src/routes/mod.rs` allowlists only the origins needed by the Firebase SDK and Google Analytics in the CSP (`script-src`, `connect-src`, `img-src`); inline scripts remain forbidden. This is a deliberate documented deviation from a strictly self-only CSP — remove the `firebase.js` script tag and those origins to tighten it to `'self'`.
 - Analytics initialises only when the browser supports it (`isSupported()`); otherwise the app continues normally. The initialised instances are exposed as `window.sanchayFirebase` (`{ app, analytics }`), and a `sanchay:firebase-ready` event fires when Analytics is active.
 - For production, restrict the web API key to your own domains in Google Cloud console (APIs & Services → Credentials → HTTP referrers). Firebase Auth, Firestore and the Android Firebase SDK are not wired here; the Android app would additionally need a registered Android app and its `google-services.json`.
 
@@ -407,7 +410,8 @@ The production feature set is complete for the locked platform scope; these boun
 - Discounts/percent-off redemptions are not modelled — credits are rupee-denominated and applied against a product's price, with any remainder paid by card.
 - Platform fees are **recorded as owed** per reward and exposed in the brand desk and API; there is no payment collection, invoicing or settlement gateway, and no cross-brand admin console.
 - A custom win-back amount is fixed per brand (not per customer or band); the win-back reward is one per overdue stretch, issued while budget, caps and the occasional-reward guards (45-day cooldown default, max 2 per 180 days, value gate on the hybrid sweep) allow.
-- No email/SMS delivery: brand notices appear on the brand desk inbox. Password changes are available for brands, retailers and customers, but email-based password recovery requires an email provider.
+- No email/SMS delivery: brand notices appear on the brand desk inbox, and SMS is used only for customer mobile OTP delivery when Twilio is configured. Password changes and first-password setup are available for brands, retailers and customers, but email-based password recovery requires an email provider; mobile-only customer accounts without a real email cannot add email/password sign-in yet.
 - Access control is single-user per brand account (no team roles).
 - Android ships as a debug APK built in CI, not a signed Play Store release.
 - On serverless hosts with an ephemeral filesystem (such as the current Vercel demo), SQLite is not durable across instances — use the Docker image with a persistent `/data` volume or attach persistent storage for production data. Because the two sites share one database, a genuinely split deployment also needs shared persistent storage; two isolated serverless deployments would diverge.
+- Never commit or deploy `.env*`, SQLite database files (`*.db*`), `data/`, `.agents/` or `pitch/`; `.vercelignore` excludes them from Vercel uploads. Keep runtime secrets (`GOOGLE_*`, `TWILIO_*`, `SANCHAY_PQC_SECRET_KEY`, hosting tokens) in the platform's environment/secret store and rotate anything that has ever been shared outside it.
